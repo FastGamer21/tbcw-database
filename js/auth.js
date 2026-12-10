@@ -1,31 +1,30 @@
-// --- TBCW AUTH: Supabase sessions, roles, login gate ---
+// --- TBCW AUTH: PocketBase sessions, roles, login gate ---
 
-const authClient = (AUTH_ON && typeof supabase !== 'undefined')
-    ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+const authClient = (AUTH_ON && typeof PocketBase !== 'undefined')
+    ? new PocketBase(PB_URL)
     : null;
-let authProfile = null; // { callsign, role }
+let authProfile = null; // { id, callsign, role }
 
 async function authGetSession() {
     if (!authClient) return null;
-    const { data } = await authClient.auth.getSession();
-    return data.session || null;
+    return authClient.authStore.isValid ? authClient.authStore.model : null;
 }
 
 async function authFetchProfile() {
-    if (!authClient) return null;
-    const { data: sessData } = await authClient.auth.getSession();
-    if (!sessData.session) return null;
-    const uid = sessData.session.user.id;
-    const { data, error } = await authClient
-        .from('profiles')
-        .select('id, callsign, role')
-        .eq('id', uid)
-        .maybeSingle();
-    if (error) {
-        console.error('PROFILE FETCH FAILED:', error.message);
-        return { id: uid, callsign: 'UNKNOWN', role: 'base' };
+    if (!authClient || !authClient.authStore.isValid) return null;
+    try {
+        await authClient.collection('users').authRefresh();
+    } catch (e) {
+        console.warn('AUTH REFRESH FAILED:', e?.message || e);
+        if (!authClient.authStore.isValid) return null;
     }
-    return data || { id: uid, callsign: 'UNKNOWN', role: 'base' };
+    const m = authClient.authStore.model;
+    if (!m) return null;
+    return {
+        id: m.id,
+        callsign: m.callsign || m.username || 'UNKNOWN',
+        role: m.role || 'base'
+    };
 }
 
 // Вход по одной строке CALLSIGN-CODE
@@ -37,15 +36,19 @@ async function authSignInByCode(input) {
     const callsign = raw.slice(0, dash).toLowerCase().replace(/[^a-z0-9_]/g, '');
     const code = raw.slice(dash + 1).trim();
     if (!callsign || !code) return { ok: false, message: 'FORMAT: CALLSIGN-CODE' };
+
     const email = callsign + '@' + AUTH_EMAIL_DOMAIN;
-    const { error } = await authClient.auth.signInWithPassword({ email, password: code });
-    if (error) return { ok: false, message: 'ACCESS DENIED — INVALID CODE' };
+    try {
+        await authClient.collection('users').authWithPassword(email, code);
+    } catch (e) {
+        return { ok: false, message: 'ACCESS DENIED — INVALID CODE' };
+    }
     authProfile = await authFetchProfile();
     return { ok: true, profile: authProfile };
 }
 
 async function authSignOut() {
-    if (authClient) await authClient.auth.signOut();
+    if (authClient) authClient.authStore.clear();
     authProfile = null;
 }
 
@@ -138,11 +141,14 @@ async function authOpenAdmin() {
     }, 10);
 
     if (!authClient) { list.innerHTML = '<div class="text-red-500">✕ AUTH OFFLINE</div>'; return; }
-    const { data, error } = await authClient
-        .from('profiles')
-        .select('id, callsign, role, created_at')
-        .order('created_at', { ascending: true });
-    if (error) { list.innerHTML = '<div class="text-red-500">✕ ' + error.message + '</div>'; return; }
+
+    let data = [];
+    try {
+        data = await authClient.collection('users').getFullList({ sort: 'created' });
+    } catch (e) {
+        list.innerHTML = '<div class="text-red-500">✕ ' + (e?.message || 'LOAD FAILED') + '</div>';
+        return;
+    }
 
     const ranks = (typeof dbMemberRanks === 'function') ? await dbMemberRanks() : {};
     list.innerHTML = (data && data.length)
@@ -151,27 +157,23 @@ async function authOpenAdmin() {
             const rankTxt = r ? `${r.rank} · ${r.days}D · ${r.hours}H` : '—';
             return `
             <div class="flex justify-between items-center gap-3 border theme-border p-2.5 bg-black/40">
-                <span class="theme-text font-bold tracking-wider">${(p.callsign || '?').toUpperCase()}</span>
-                <span class="text-gray-600 text-[10px]">joined ${p.created_at ? p.created_at.slice(0, 10) : '—'}</span>
+                <span class="theme-text font-bold tracking-wider">${(p.callsign || p.username || '?').toUpperCase()}</span>
+                <span class="text-gray-600 text-[10px]">joined ${p.created ? p.created.slice(0, 10) : '—'}</span>
                 <span class="text-gray-500 text-[10px] tracking-wider">${rankTxt}</span>
                 <span class="px-2 py-1 border text-[9px] tracking-widest uppercase ${(p.role === 'admin') ? 'text-amber-500 border-amber-800' : 'text-gray-500 border-gray-800'}">${p.role || 'base'}</span>
             </div>`;
         }).join('')
         : '<div class="text-gray-600">> REGISTRY EMPTY</div>';
 
-    // Отладочный мост для диагностики (временно)
-    window.__dbMemberRanks = dbMemberRanks;
-    window.__authClient = authClient;
-
-    // Очередь апрува — только под админом
-    if (authProfile && authProfile.role === 'admin' && typeof dbAdminQueue === 'function') dbAdminQueue();
+    if (typeof dbAdminQueue === 'function') dbAdminQueue();
 }
 
 function authCloseAdmin() {
-    playSound(sfx.click);
     const modal = document.getElementById('admin-modal');
+    if (!modal) return;
     const box = document.getElementById('admin-box');
-    if (modal) modal.classList.add('opacity-0');
     if (box) box.classList.remove('window-open-active');
-    setTimeout(() => { if (modal) modal.classList.add('hidden'); }, 300);
+    modal.classList.add('opacity-0');
+    if (typeof playSound === 'function' && typeof sfx !== 'undefined') playSound(sfx.click);
+    setTimeout(() => modal.classList.add('hidden'), 300);
 }
