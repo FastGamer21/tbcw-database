@@ -1,22 +1,45 @@
 // --- TBCW DB LAYER: PocketBase (Stage 2: Dossiers, Lore & Premoderation) ---
 
+function dbFileUrl(record, filename) {
+    if (!authClient || !record || !filename) return '';
+    if (typeof authClient.files.getURL === 'function') return authClient.files.getURL(record, filename);
+    if (typeof authClient.files.getUrl === 'function') return authClient.files.getUrl(record, filename);
+    return `${PB_URL}/api/files/${record.collectionId || record.collectionName}/${record.id}/${encodeURIComponent(filename)}`;
+}
+
 function dbResolveMediaUrl(record, rawPath) {
     if (!rawPath || !record || !Array.isArray(record.media_files) || !record.media_files.length) return rawPath;
     if (/^https?:\/\//i.test(rawPath)) return rawPath;
     const base = rawPath.split('/').pop();
     const dotIdx = base.lastIndexOf('.');
     const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
-    const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
-    const match = record.media_files.find(f => f === base || (f.startsWith(stem) && f.endsWith(ext)));
-    return match ? authClient.files.getURL(record, match) : rawPath;
+    const ext = dotIdx > 0 ? base.slice(dotIdx).toLowerCase() : '';
+    const norm = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    const normStem = norm(stem);
+    const match = record.media_files.find(f => {
+        if (f === base) return true;
+        const fLow = f.toLowerCase();
+        if (ext && !fLow.endsWith(ext)) return false;
+        const fStem = ext ? fLow.slice(0, -ext.length) : fLow;
+        return norm(fStem).startsWith(normStem);
+    });
+    return match ? dbFileUrl(record, match) : rawPath;
+}
+
+function dbResolveInlineImages(record, text) {
+    if (!text || !record || !Array.isArray(record.media_files) || !record.media_files.length) return text;
+    return String(text).replace(/\[img\]([^\[\]]+?)\[\/img\]/gi, (_, rawPath) => {
+        return `[img]${dbResolveMediaUrl(record, rawPath.trim())}[/img]`;
+    });
 }
 
 function dbMapDossier(r) {
     const reports = Array.isArray(r.reports) ? r.reports.map(rep => ({
         ...rep,
-        audio: rep.audio ? dbResolveMediaUrl(r, rep.audio) : ''
+        audio: rep.audio ? dbResolveMediaUrl(r, rep.audio) : '',
+        content: rep.content ? dbResolveInlineImages(r, rep.content) : ''
     })) : [];
-    const photo = r.photo_file ? authClient.files.getURL(r, r.photo_file) : (r.photo_url || '');
+    const photo = r.photo_file ? dbFileUrl(r, r.photo_file) : (r.photo_url || '');
     return {
         id: r.code,
         name: r.name,
@@ -77,7 +100,7 @@ async function dbLoadContent() {
                 id: r.doc_id,
                 title: r.title,
                 category: r.category || 'lore',
-                content: r.content
+                content: dbResolveInlineImages(r, r.content)
             })));
         }
     } catch (e) {
@@ -102,7 +125,42 @@ function dbFillGuestBrief(briefRows) {
 
 // --- ПУБЛИКАЦИЯ (PocketBase + премодерация) ---
 
-async function dbPublishDossier(data, media, kind = 'personal') {
+async function dbFetchDossierCodes() {
+    if (!authClient) return [];
+    try {
+        const rows = await authClient.collection('dossiers').getFullList({ fields: 'id,code' });
+        return rows.map(r => ({ id: r.id, code: r.code }));
+    } catch (e) {
+        console.error('FETCH DOSSIER CODES FAILED:', e?.message || e);
+        return [];
+    }
+}
+
+function dbNextFreeDossierCode(codes) {
+    let maxNum = 0;
+    (codes || []).forEach(c => {
+        const m = String(c).match(/^TBCW-(\d+)$/);
+        if (m) {
+            const n = parseInt(m[1], 10);
+            if (n > maxNum) maxNum = n;
+        }
+    });
+    return 'TBCW-' + String(maxNum + 1).padStart(3, '0');
+}
+
+async function dbGetMyPersonalDossier() {
+    if (!authClient || !authProfile) return null;
+    try {
+        return await authClient.collection('dossiers').getFirstListItem(
+            `author = "${authProfile.id}" && kind = "personal"`,
+            { sort: '-created' }
+        );
+    } catch (_) {
+        return null;
+    }
+}
+
+async function dbPublishDossier(data, media, kind = 'personal', existingPbId = null) {
     if (!authClient || !authProfile) return { ok: false, message: 'AUTH OFFLINE' };
     if (authProfile.role === 'guest') return { ok: false, message: 'GUEST CANNOT PUBLISH' };
 
@@ -136,7 +194,11 @@ async function dbPublishDossier(data, media, kind = 'personal') {
     }
 
     try {
-        await authClient.collection('dossiers').create(fd);
+        if (existingPbId) {
+            await authClient.collection('dossiers').update(existingPbId, fd);
+        } else {
+            await authClient.collection('dossiers').create(fd);
+        }
         return { ok: true, message: modStatus === 'approved' ? 'PUBLISHED' : 'SENT FOR MODERATION (PENDING)' };
     } catch (e) {
         console.error('PUBLISH DOSSIER FAILED:', e?.message || e);
@@ -189,8 +251,8 @@ async function dbAdminQueue() {
         ]);
 
         const rows = [
-            ...pendDossiers.map(r => ({ table: 'dossiers', id: r.id, code: r.code, title: r.name, author: r.expand?.author?.callsign || 'unknown', note: r.note || '' })),
-            ...pendLore.map(r => ({ table: 'lore_docs', id: r.id, code: r.doc_id, title: r.title, author: r.expand?.author?.callsign || 'unknown', note: r.note || '' }))
+            ...pendDossiers.map(r => ({ table: 'dossiers', id: r.id, code: r.code, title: r.name, author: r.expand?.author?.callsign || 'unknown', note: r.note || '', raw: r })),
+            ...pendLore.map(r => ({ table: 'lore_docs', id: r.id, code: r.doc_id, title: r.title, author: r.expand?.author?.callsign || 'unknown', note: r.note || '', raw: r }))
         ];
 
         if (!rows.length) {
@@ -198,18 +260,59 @@ async function dbAdminQueue() {
             return;
         }
 
-        container.innerHTML = rows.map(r => `
-            <div class="border theme-border p-2.5 bg-black/50 flex items-center justify-between gap-3">
-                <div class="min-w-0">
-                    <div class="text-[10px] theme-text font-mono-custom">${r.table.toUpperCase()} // ${r.code}</div>
-                    <div class="text-xs text-gray-200 font-bold truncate">${r.title}</div>
-                    <div class="text-[10px] text-gray-500">BY: ${r.author}${r.note ? ' — ' + r.note : ''}</div>
+        const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        const renderPreview = (row) => {
+            if (row.table === 'dossiers') {
+                const d = dbMapDossier(row.raw);
+                const reportsHtml = d.reports.map(rep => `
+                    <div class="mt-2 pt-2 border-t border-gray-800">
+                        <div class="text-[10px] theme-text font-mono-custom mb-1">>> ${esc(rep.title)}</div>
+                        ${rep.audio ? `<audio controls src="${esc(rep.audio)}" class="w-full h-8 mb-2"></audio>` : ''}
+                        <div class="whitespace-pre-line text-gray-300 text-xs leading-relaxed">${typeof parseLogText === 'function' ? parseLogText(rep.content) : esc(rep.content)}</div>
+                    </div>`).join('');
+                return `
+                    <div class="flex gap-3 items-start mb-2">
+                        ${d.photo ? `<img src="${esc(d.photo)}" alt="" class="w-16 h-16 object-cover border theme-border shrink-0">` : ''}
+                        <div class="text-[10px] text-gray-400 space-y-0.5 font-mono-custom">
+                            <div>AGE: <span class="text-gray-200">${esc(d.age)}</span> // DISTRICT: <span class="text-gray-200">${esc(d.district)}</span></div>
+                            <div>AFFILIATION: <span class="text-gray-200">${esc(d.affiliation)}</span> // GRADE: <span class="text-gray-200">${esc(d.grade)}</span></div>
+                            <div>STATUS: <span class="text-gray-200">${esc(d.status)}</span>${d.rank ? ` // RANK: <span class="text-gray-200">${esc(d.rank)}</span>` : ''}</div>
+                            <div>TAGS: <span class="text-gray-300">${esc((d.tags || []).join(', '))}</span></div>
+                        </div>
+                    </div>
+                    ${reportsHtml}`;
+            }
+            const content = dbResolveInlineImages(row.raw, row.raw.content || '');
+            return `
+                <div class="text-[10px] text-gray-400 font-mono-custom mb-2">CATEGORY: <span class="text-gray-200">${esc(row.raw.category || 'lore')}</span></div>
+                <div class="whitespace-pre-line text-gray-300 text-xs leading-relaxed">${typeof parseLogText === 'function' ? parseLogText(content) : esc(content)}</div>`;
+        };
+
+        container.innerHTML = rows.map((r, idx) => `
+            <div class="border theme-border p-2.5 bg-black/50 space-y-2">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="text-[10px] theme-text font-mono-custom">${r.table.toUpperCase()} // ${esc(r.code)}</div>
+                        <div class="text-xs text-gray-200 font-bold truncate">${esc(r.title)}</div>
+                        <div class="text-[10px] text-gray-500">BY: ${esc(r.author)}${r.note ? ' — ' + esc(r.note) : ''}</div>
+                    </div>
+                    <div class="flex gap-1.5 shrink-0">
+                        <button type="button" class="admin-preview-toggle px-2 py-1 text-[10px] border theme-border theme-text hover:theme-bg-faint" data-idx="${idx}">[ PREVIEW ]</button>
+                        <button class="admin-approve px-2 py-1 text-[10px] border border-emerald-500/60 text-emerald-400 hover:bg-emerald-500/20" data-table="${r.table}" data-id="${r.id}" data-status="approved">[ APPROVE ]</button>
+                        <button class="admin-reject px-2 py-1 text-[10px] border border-red-500/60 text-red-400 hover:bg-red-500/20" data-table="${r.table}" data-id="${r.id}" data-status="rejected">[ REJECT ]</button>
+                    </div>
                 </div>
-                <div class="flex gap-1.5 shrink-0">
-                    <button class="admin-approve px-2 py-1 text-[10px] border border-emerald-500/60 text-emerald-400 hover:bg-emerald-500/20" data-table="${r.table}" data-id="${r.id}" data-status="approved">[ APPROVE ]</button>
-                    <button class="admin-reject px-2 py-1 text-[10px] border border-red-500/60 text-red-400 hover:bg-red-500/20" data-table="${r.table}" data-id="${r.id}" data-status="rejected">[ REJECT ]</button>
-                </div>
+                <div id="admin-preview-${idx}" class="hidden border-t theme-border pt-2">${renderPreview(r)}</div>
             </div>`).join('');
+
+        container.querySelectorAll('.admin-preview-toggle').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const box = document.getElementById('admin-preview-' + btn.dataset.idx);
+                if (!box) return;
+                const open = box.classList.toggle('hidden');
+                btn.innerText = open ? '[ PREVIEW ]' : '[ HIDE ]';
+            });
+        });
     } catch (e) {
         console.error('ADMIN QUEUE FAILED:', e?.message || e);
         container.innerHTML = '<div class="text-red-400 text-[10px]">>> QUEUE LOAD FAILED.</div>';

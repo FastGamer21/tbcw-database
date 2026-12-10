@@ -7,7 +7,7 @@
     "listRule": "(@request.auth.id != \"\" && @request.auth.role != \"guest\" && mod_status = \"approved\") || author = @request.auth.id || @request.auth.role = \"admin\"",
     "viewRule": "(@request.auth.id != \"\" && @request.auth.role != \"guest\" && mod_status = \"approved\") || author = @request.auth.id || @request.auth.role = \"admin\"",
     "createRule": "@request.auth.id != \"\" && @request.auth.role != \"guest\" && (@request.auth.role = \"admin\" || (@request.body.mod_status = \"pending\" && @request.body.author = @request.auth.id))",
-    "updateRule": "@request.auth.role = \"admin\"",
+    "updateRule": "@request.auth.role = \"admin\" || (author = @request.auth.id && @request.body.mod_status = \"pending\" && @request.body.author = @request.auth.id)",
     "deleteRule": "@request.auth.role = \"admin\"",
     "fields": [
       {

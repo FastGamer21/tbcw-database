@@ -16,14 +16,13 @@ const WIZ_FIELDS = ['wiz-id', 'wiz-name', 'wiz-age', 'wiz-district', 'wiz-photo-
 
 let wizStep = 0;
 let wizMaxReached = 0;
-let wizManifestIds = [];
+let wizDbCodes = [];       // [{ id, code }] из PocketBase
+let wizEditingPbId = null; // ID записи в PocketBase при редактировании своего досье
 let wizPhotoBlob = null;   // сжатое фото (runtime)
 let wizPhotoDataUrl = '';  // для превью и черновика
 let wizAudio = {};         // idx отчета -> { ext, blob }
-let wizImages = [];        // [{ name, blob }] — файлы картинок для img/ пакета
+let wizImages = [];        // [{ name, blob }] — файлы картинок для media_files
 let wizImageSeq = 0;
-let wizZipBlob = null;
-let wizJson = '';
 let wizDraftRestored = false;
 let wizKind = 'personal'; // personal | lore | archive
 let wizDraftAudioLost = false;
@@ -49,7 +48,7 @@ function wizCollect() {
         const url = entry.querySelector('.wiz-report-audio').value.trim();
         reports.push({
             title: entry.querySelector('.wiz-report-title').value.trim() || 'UNTITLED LOG',
-            audio: file ? `sfx/${id}_rep${idx + 1}.${file.ext}` : url,
+            audio: file ? `${id}_rep${idx + 1}.${file.ext}` : url,
             content: entry.querySelector('.wiz-report-content').value.trim() || 'No data provided.'
         });
     });
@@ -65,7 +64,7 @@ function wizCollect() {
         grade: wizVal('wiz-grade') || 'Grade 9',
         status: wizVal('wiz-status') || 'Active',
         last_update: getMoscowTime(),
-        photo: wizPhotoDataUrl ? `img/${id}.jpg` : (wizVal('wiz-photo-url') || `https://placehold.co/400x400/0a0a0c/10b981?text=${initials}`),
+        photo: wizPhotoDataUrl ? `${id}.jpg` : (wizVal('wiz-photo-url') || `https://placehold.co/400x400/0a0a0c/10b981?text=${initials}`),
         tags: wizVal('wiz-tags') ? wizVal('wiz-tags').split(',').map(t => t.trim()).filter(Boolean) : ['Unclassified'],
         reports
     };
@@ -187,12 +186,16 @@ function renderWizKindButtons() {
     if (cat) cat.classList.toggle('hidden', wizKind !== 'archive');
 }
 
+function wizIdTaken(id) {
+    return wizDbCodes.some(c => c.code === id && c.id !== wizEditingPbId);
+}
+
 function wizIdCheck(id) {
     const el = document.getElementById('wiz-id-check');
     if (!id) { el.innerHTML = '&nbsp;'; return; }
     if (!/^TBCW-\d{3}$/.test(id)) {
         el.innerHTML = '<span class="text-red-500">> FORMAT: TBCW-000</span>';
-    } else if (wizManifestIds.includes(id)) {
+    } else if (wizIdTaken(id)) {
         el.innerHTML = '<span class="text-red-500">> THIS ID ALREADY EXISTS IN THE DATABASE.</span>';
     } else {
         el.innerHTML = '<span class="theme-text">> ID IS FREE.</span>';
@@ -204,7 +207,7 @@ function wizIdCheck(id) {
 function wizValidate(d) {
     const blockers = [], warnings = [];
     if (!/^TBCW-\d{3}$/.test(d.id)) blockers.push('REGISTRY ID is empty or malformed (TBCW-000).');
-    else if (wizManifestIds.includes(d.id)) blockers.push('REGISTRY ID already exists in the database.');
+    else if (wizIdTaken(d.id)) blockers.push('REGISTRY ID already exists in the database.');
     if (d.name === 'UNKNOWN OPERATIVE') blockers.push('FULL NAME is empty.');
     if (!wizPhotoDataUrl && !wizVal('wiz-photo-url')) warnings.push('No portrait — a placeholder image will be generated.');
     if (wizDraftAudioLost) warnings.push('Audio/image files are not stored in the draft — re-attach them (step 03).');
@@ -237,22 +240,54 @@ function setupWizardControls() {
     const btn_close = document.getElementById('btn-close-submit');
 
     if (btn_open) {
-        btn_open.addEventListener('click', () => {
+        btn_open.addEventListener('click', async () => {
             playSound(sfx.click);
             addSystemLog('Opening HR Registration Terminal');
             submit_modal.classList.remove('hidden');
 
             renderWizKindButtons(); // роль уже известна после входа
-            fetch('dossiers/manifest.json').then(r => r.ok ? r.json() : []).then(ids => {
-                wizManifestIds = Array.isArray(ids) ? ids : [];
-                wizIdCheck(wizVal('wiz-id'));
-            }).catch(() => { wizManifestIds = []; });
 
             if (!wizDraftRestored) {
                 wizDraftRestored = true;
                 if (!wizRestoreDraft()) wizAddReport();
             }
             if (!document.querySelectorAll('#wiz-reports .wiz-report').length) wizAddReport();
+
+            if (typeof dbFetchDossierCodes === 'function') {
+                wizDbCodes = await dbFetchDossierCodes();
+            }
+
+            const role = (authProfile && authProfile.role) || 'base';
+            wizEditingPbId = null;
+            if (role === 'base' && typeof dbGetMyPersonalDossier === 'function') {
+                const myDoc = await dbGetMyPersonalDossier();
+                if (myDoc) {
+                    wizEditingPbId = myDoc.id;
+                    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+                    setVal('wiz-id', myDoc.code);
+                    setVal('wiz-name', myDoc.name);
+                    setVal('wiz-age', myDoc.age || '');
+                    setVal('wiz-district', myDoc.district);
+                    setVal('wiz-aff', myDoc.affiliation);
+                    setVal('wiz-grade', myDoc.grade);
+                    setVal('wiz-status', myDoc.op_status);
+                    setVal('wiz-rank', myDoc.rank);
+                    setVal('wiz-tags', Array.isArray(myDoc.tags) ? myDoc.tags.join(', ') : '');
+                    setVal('wiz-photo-url', myDoc.photo_url);
+                    const repBox = document.getElementById('wiz-reports');
+                    if (repBox && Array.isArray(myDoc.reports) && myDoc.reports.length) {
+                        repBox.innerHTML = '';
+                        myDoc.reports.forEach(r => wizAddReport({ title: r.title, audioUrl: r.audio, content: r.content }));
+                    }
+                    addSystemLog(`Loaded personal dossier ${myDoc.code} for editing.`);
+                }
+            }
+
+            const idEl = document.getElementById('wiz-id');
+            if (idEl && !idEl.value.trim() && typeof dbNextFreeDossierCode === 'function') {
+                idEl.value = dbNextFreeDossierCode(wizDbCodes.map(c => c.code));
+            }
+            wizIdCheck(wizVal('wiz-id'));
 
             wizRenderPreview();
             setTimeout(() => {
@@ -337,13 +372,5 @@ function setupWizardControls() {
     document.getElementById('wiz-toggle-preview').addEventListener('click', () => {
         playSound(sfx.click);
         document.getElementById('wiz-preview-col').classList.toggle('preview-open');
-    });
-
-    // Результаты
-    document.getElementById('wiz-download').addEventListener('click', () => {
-        if (!wizZipBlob) return;
-        playSound(sfx.click);
-        wizDownloadBlob(wizZipBlob, wizVal('wiz-id') + '_package.zip');
-        addSystemLog('Dossier package downloaded.');
     });
 }

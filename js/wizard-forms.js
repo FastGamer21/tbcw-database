@@ -123,7 +123,7 @@ function wizAddReport(data = {}) {
         <div class="flex gap-2 items-center flex-wrap">
             <input type="file" accept="image/*" class="wiz-image-file hidden">
             <button class="wiz-image-pick theme-text text-[9px] hover:text-white border theme-border px-2 py-1.5 ui-element font-bold transition-colors">[ IMAGE FILE ]</button>
-            <span class="wiz-image-hint text-[9px] text-gray-600 truncate flex-1">→ img/ in the package, tag auto-inserted into the text</span>
+            <span class="wiz-image-hint text-[9px] text-gray-600 truncate flex-1">uploaded to DB, [img] tag auto-inserted into text</span>
         </div>
         <input type="text" placeholder="...or direct audio URL" class="wiz-report-audio w-full bg-black border border-gray-800 text-xs theme-text p-2 focus-theme transition-colors ui-element opacity-80" value="${wizEsc(data.audioUrl || '')}">
         <div class="wiz-toolbar-slot"></div>
@@ -153,7 +153,7 @@ function wizAddReport(data = {}) {
         const idx = [...container.children].indexOf(entry);
         const ext = (f.name.split('.').pop() || 'mp3').toLowerCase();
         wizAudio[idx] = { ext, blob: f };
-        entry.querySelector('.wiz-audio-name').innerText = f.name + ' → sfx/';
+        entry.querySelector('.wiz-audio-name').innerText = f.name + ' (attached)';
         entry.querySelector('.wiz-audio-clear').classList.remove('hidden');
         playSound(sfx.pickItem);
         wizSaveDraft();
@@ -177,7 +177,7 @@ function wizAddReport(data = {}) {
             wizImageSeq++;
             const name = (wizVal('wiz-id') || 'TBCW-XXX') + '_img' + wizImageSeq + '.jpg';
             wizImages.push({ name, blob: wizDataUrlToBlob(dataUrl) });
-            const path = '[img]img/' + name + '[/img]';
+            const path = '[img]' + name + '[/img]';
             if (wizFsEntry) {
                 const ed = document.getElementById('doc-fs-editor');
                 ed.value = ed.value.replace(/\s*$/, '') + '\n' + path + '\n';
@@ -187,7 +187,7 @@ function wizAddReport(data = {}) {
                 ta.value = ta.value.replace(/\s*$/, '') + '\n' + path + '\n';
                 ta.dispatchEvent(new Event('input', { bubbles: true }));
             }
-            entry.querySelector('.wiz-image-hint').innerText = f.name + ' → img/' + name;
+            entry.querySelector('.wiz-image-hint').innerText = f.name + ' → ' + name;
             playSound(sfx.pickItem);
             wizSaveDraft();
         } catch (err) {
@@ -261,7 +261,6 @@ function wizReset() {
     wizImageSeq = 0;
     wizPhotoBlob = null;
     wizPhotoDataUrl = '';
-    wizZipBlob = null;
     wizDraftAudioLost = false;
     const thumb = document.getElementById('wiz-photo-thumb');
     thumb.src = ''; thumb.classList.add('hidden');

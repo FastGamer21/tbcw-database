@@ -1,4 +1,4 @@
-// --- TBCW WIZARD: PACKAGE BUILDER (media compression + ZIP) ---
+// --- TBCW WIZARD: MEDIA COMPRESSION & DB SUBMISSION ---
 
 // Сжимает изображение до maxSide по большей стороне, JPEG
 function wizCompressImage(file, maxSide = 400, quality = 0.85) {
@@ -30,32 +30,7 @@ function wizDataUrlToBlob(dataUrl) {
     return new Blob([arr], { type: mime });
 }
 
-function wizDownloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// dossier — готовый объект с путями; files: { photo: Blob|null, photoName, audio: [{name, blob}] }
-async function wizBuildZip(dossier, files) {
-    if (typeof JSZip === 'undefined') throw new Error('JSZIP OFFLINE');
-    const zip = new JSZip();
-    zip.file('dossier.json', JSON.stringify(dossier, null, 4));
-    if (files.photo) zip.file('img/' + files.photoName, files.photo);
-    files.audio.forEach(f => zip.file('sfx/' + f.name, f.blob));
-    (files.images || []).forEach(f => zip.file('img/' + f.name, f.blob));
-    if (files.message && files.message.trim()) {
-        zip.file('MESSAGE_TO_ADMIN.txt', 'UNPACKING: dossier.json -> dossiers/, portrait -> img/, audio -> sfx/, add "' + dossier.id + '" to dossiers/manifest.json\n\nMESSAGE FROM THE MEMBER:\n' + files.message.trim());
-    }
-    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-}
-
-// --- СБОРКА ПАКЕТА (анимация + сборка ZIP) ---
+// --- ОТПРАВКА В БАЗУ ДАННЫХ ---
 
 function wizAnimRun(steps) {
     return new Promise(resolve => {
@@ -118,22 +93,18 @@ async function wizBuild() {
     });
 
     try {
-        const [zip] = await Promise.all([
-            wizBuildZip(d, files),
-            wizAnimRun(['> COLLECTING FIELDS...', '> COMPRESSING MEDIA...', '> PACKAGING DOSSIER...', '> SEALING THE ARCHIVE...'])
-        ]);
-        wizZipBlob = zip;
-        wizJson = JSON.stringify(d, null, 4);
+        await wizAnimRun(['> COLLECTING FIELDS...', '> COMPRESSING MEDIA...', '> UPLOADING TO DATABASE...', '> SEALING THE RECORD...']);
 
-        // Публикация в базу (если auth настроен и роль позволяет)
-        let pubMsg = 'AUTH OFFLINE — ZIP ONLY';
+        let pubMsg = 'AUTH OFFLINE';
+        let pubOk = false;
         if (typeof AUTH_ON !== 'undefined' && AUTH_ON) {
             let pub;
             if (wizKind === 'archive') {
                 pub = await dbPublishLore(archiveDoc, files);
             } else {
-                pub = await dbPublishDossier(d, files, wizKind === 'lore' ? 'lore' : 'personal');
+                pub = await dbPublishDossier(d, files, wizKind === 'lore' ? 'lore' : 'personal', wizEditingPbId);
             }
+            pubOk = !!pub.ok;
             pubMsg = pub.message || (pub.ok ? 'PUBLISHED' : 'FAILED');
             addSystemLog('DB PUBLISH: ' + pubMsg, !pub.ok);
         }
@@ -144,17 +115,20 @@ async function wizBuild() {
             pubEl.innerText = '> DB: ' + pubMsg;
             pubEl.classList.remove('hidden');
         }
-        document.getElementById('wiz-build').style.display = 'none';
-        addSystemLog(`Dossier package ${d.id} compiled.`);
-        playSound(sfx.docOpen);
+        if (pubOk) {
+            document.getElementById('wiz-build').style.display = 'none';
+            if (typeof dbLoadContent === 'function') {
+                await dbLoadContent();
+                if (typeof populateDistricts === 'function') populateDistricts();
+                if (typeof renderCards === 'function') renderCards();
+            }
+            playSound(sfx.docOpen);
+        } else {
+            playSound(sfx.scannerUse);
+        }
     } catch (e) {
-        console.error('PACKAGE BUILD FAILED:', e);
-        addSystemLog('PACKAGE BUILD FAILED — FILES ONLY.', true);
-        // Fallback: файлы по отдельности
-        wizJson = JSON.stringify(d, null, 4);
-        wizDownloadBlob(new Blob([wizJson], { type: 'application/json' }), d.id + '.json');
-        if (files.photo) wizDownloadBlob(files.photo, files.photoName);
-        files.audio.forEach(f => wizDownloadBlob(f.blob, f.name));
+        console.error('DB SUBMISSION FAILED:', e);
+        addSystemLog('DB SUBMISSION FAILED.', true);
         playSound(sfx.scannerUse);
     }
 }
