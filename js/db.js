@@ -611,3 +611,31 @@ async function dbMemberRanks() {
     });
     return out;
 }
+
+// Живой список участников, у которых последнее событие — CLOCK IN
+async function dbActiveShiftMembers() {
+    if (!authClient || !authProfile) return [];
+    const role = authProfile.role;
+    if (!role || role === 'guest' || role === 'pending') return [];
+    try {
+        const res = await authClient.collection('clock_events').getList(1, 200, {
+            sort: '-created',
+            expand: 'user'
+        });
+        const seen = new Set();
+        const active = [];
+        (res.items || []).forEach(r => {
+            if (!r.user || seen.has(r.user)) return;
+            seen.add(r.user);
+            if (r.type === 'in') {
+                const u = r.expand && r.expand.user;
+                const callsign = (u && (u.callsign || u.username)) ? (u.callsign || u.username) : 'OPERATIVE';
+                active.push({ id: r.user, callsign, since: r.created });
+            }
+        });
+        return active;
+    } catch (e) {
+        console.error('ACTIVE SHIFT LOAD FAILED:', e?.message || e);
+        return [];
+    }
+}

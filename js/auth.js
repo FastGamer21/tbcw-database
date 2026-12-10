@@ -307,25 +307,74 @@ async function authRefreshAdminRegistry() {
     }
 
     const ranks = (typeof dbMemberRanks === 'function') ? await dbMemberRanks() : {};
+    const roles = ['pending', 'guest', 'base', 'extended', 'admin'];
+    const selfId = authProfile ? authProfile.id : null;
     const roleClass = (r) => {
         if (r === 'admin') return 'text-amber-500 border-amber-800';
         if (r === 'pending') return 'text-amber-400 border-amber-600/70 bg-amber-900/20';
         if (r === 'extended') return 'text-emerald-400 border-emerald-800';
-        return 'text-gray-500 border-gray-800';
+        return 'text-gray-400 border-gray-800';
     };
     list.innerHTML = (data && data.length)
         ? data.map(p => {
             const r = ranks[p.id];
-            const rankTxt = r ? `${r.rank} · ${r.days}D · ${r.hours}H` : '—';
+            const rankTxt = r ? `${r.rank} · ${r.days}D · ${r.hours}H` : 'RECRUIT · 0D · 0H';
+            const curRole = p.role || 'base';
+            const isSelf = selfId && p.id === selfId;
+            const callsign = (p.callsign || p.username || '?').toUpperCase();
+            const opts = roles.map(rv => `<option value="${rv}" ${rv === curRole ? 'selected' : ''}>${rv.toUpperCase()}</option>`).join('');
             return `
-            <div class="flex justify-between items-center gap-3 border theme-border p-2.5 bg-black/40">
-                <span class="theme-text font-bold tracking-wider">${(p.callsign || p.username || '?').toUpperCase()}</span>
-                <span class="text-gray-600 text-[10px]">joined ${p.created ? p.created.slice(0, 10) : '—'}</span>
-                <span class="text-gray-500 text-[10px] tracking-wider">${rankTxt}</span>
-                <span class="px-2 py-1 border text-[9px] tracking-widest uppercase ${roleClass(p.role)}">${p.role || 'base'}</span>
+            <div class="flex flex-wrap justify-between items-center gap-2 border theme-border p-2.5 bg-black/40">
+                <div class="flex items-center gap-3 min-w-0">
+                    <span class="theme-text font-bold tracking-wider truncate">${callsign}</span>
+                    <span class="text-gray-600 text-[10px] shrink-0">joined ${p.created ? p.created.slice(0, 10) : '—'}</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-gray-400 text-[10px] tracking-wider">${rankTxt}</span>
+                    <select data-user-role="${p.id}" ${isSelf ? 'disabled' : ''}
+                        class="bg-black border px-2 py-1 text-[9px] tracking-widest uppercase outline-none ${roleClass(curRole)} ${isSelf ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}">
+                        ${opts}
+                    </select>
+                    <button type="button" data-user-delete="${p.id}" data-user-name="${callsign}" ${isSelf ? 'disabled' : ''}
+                        class="px-2 py-1 border border-red-900/70 text-red-400 text-[9px] tracking-widest uppercase hover:bg-red-900/20 transition-colors ${isSelf ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">[ DEL ]</button>
+                </div>
             </div>`;
         }).join('')
         : '<div class="text-gray-600">> REGISTRY EMPTY</div>';
+
+    list.querySelectorAll('select[data-user-role]').forEach(sel => {
+        sel.addEventListener('change', async () => {
+            const uid = sel.getAttribute('data-user-role');
+            const newRole = sel.value;
+            sel.disabled = true;
+            try {
+                await authClient.collection('users').update(uid, { role: newRole });
+                if (typeof addSystemLog === 'function') addSystemLog(`ROLE UPDATED: ${uid} -> ${newRole.toUpperCase()}`);
+                await authRefreshAdminRegistry();
+            } catch (e) {
+                if (typeof addSystemLog === 'function') addSystemLog(`ROLE UPDATE FAILED: ${e?.message || 'ERROR'}`, true);
+                sel.disabled = false;
+                await authRefreshAdminRegistry();
+            }
+        });
+    });
+
+    list.querySelectorAll('button[data-user-delete]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const uid = btn.getAttribute('data-user-delete');
+            const name = btn.getAttribute('data-user-name') || uid;
+            if (!confirm(`DELETE ACCOUNT ${name}? THIS CANNOT BE UNDONE.`)) return;
+            btn.disabled = true;
+            try {
+                await authClient.collection('users').delete(uid);
+                if (typeof addSystemLog === 'function') addSystemLog(`ACCOUNT DELETED: ${name}`);
+                await authRefreshAdminRegistry();
+            } catch (e) {
+                if (typeof addSystemLog === 'function') addSystemLog(`DELETE FAILED: ${e?.message || 'ERROR'}`, true);
+                btn.disabled = false;
+            }
+        });
+    });
 }
 
 async function authOpenAdmin() {

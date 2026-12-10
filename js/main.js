@@ -127,6 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             applyClockUI(null);
         }
+        await refreshOnShiftList(approved);
 
         if (typeof dbLoadContent === 'function') {
             await dbLoadContent();
@@ -156,6 +157,26 @@ document.addEventListener('DOMContentLoaded', () => {
         rank.innerText = `[RANK: ${clk.rank} · ${clk.days}D · ${clk.hours}H]`;
     }
 
+    async function refreshOnShiftList(approved) {
+        const panel = document.getElementById('panel-on-shift');
+        const list = document.getElementById('on-shift-list');
+        const count = document.getElementById('on-shift-count');
+        if (!panel || !list || !count) return;
+        if (!approved || typeof dbActiveShiftMembers !== 'function') {
+            panel.classList.add('hidden');
+            return;
+        }
+        panel.classList.remove('hidden');
+        const active = await dbActiveShiftMembers();
+        count.textContent = String(active.length);
+        list.innerHTML = active.length
+            ? active.map(m => {
+                const name = String(m.callsign || 'OPERATIVE').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+                return `<li class="flex items-center justify-between gap-2"><span class="truncate"><span class="text-emerald-400 mr-1.5">●</span>${name.toUpperCase()}</span></li>`;
+            }).join('')
+            : '<li class="text-gray-600">&gt; NO ACTIVE UNITS</li>';
+    }
+
     const btnClock = document.getElementById('btn-clock');
     if (btnClock) btnClock.addEventListener('click', async () => {
         playSound(sfx.click);
@@ -167,6 +188,7 @@ document.addEventListener('DOMContentLoaded', () => {
             addSystemLog(clk.state === 'in'
                 ? `CLOCKED IN — RANK: ${clk.rank} (${clk.days}D)`
                 : `CLOCKED OUT — RANK: ${clk.rank} (${clk.days}D)`);
+            await refreshOnShiftList(true);
         } else {
             addSystemLog('CLOCK EVENT FAILED', true);
         }
