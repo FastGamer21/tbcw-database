@@ -4,6 +4,8 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         const doc_fs = document.getElementById('doc-fs');
         if(doc_fs && !doc_fs.classList.contains('hidden')) { if (typeof wizFsClose === 'function') wizFsClose(); return; }
+        const auth_modal = document.getElementById('auth-modal');
+        if(auth_modal && !auth_modal.classList.contains('hidden')) { if (typeof authCloseModal === 'function') authCloseModal(); return; }
         const admin_modal = document.getElementById('admin-modal');
         if(admin_modal && !admin_modal.classList.contains('hidden')) { if (typeof authCloseAdmin === 'function') authCloseAdmin(); return; }
         const modal = document.getElementById('modal');
@@ -48,25 +50,94 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Ролевая видимость: гость видит витрину, члены — терминал целиком.
+    // Персональная ключ-карта на стартовом экране (если есть активная сессия)
+    if (typeof authInitKeycard === 'function') authInitKeycard();
+
+    const discordLink = document.getElementById('btn-guest-discord');
+    if (discordLink && typeof DISCORD_INVITE_URL !== 'undefined' && DISCORD_INVITE_URL) {
+        discordLink.href = DISCORD_INVITE_URL;
+    }
+
+    // Ролевая видимость: гость и pending видят витрину, одобренные — терминал целиком.
     // Инлайн-стили: инлайн бьёт любой CSS (ui-element, lg:flex и пр.)
     function applyRoleVisibility(role) {
-        const guest = role === 'guest';
+        const isGuest = role === 'guest';
+        const isPending = role === 'pending';
+        const restricted = isGuest || isPending;
         const set = (id, hide) => {
             const el = document.getElementById(id);
             if (el) el.style.display = hide ? 'none' : '';
         };
         const grid = document.getElementById('dossier-grid');
-        if (grid) grid.style.display = guest ? 'none' : '';
+        if (grid) grid.style.display = restricted ? 'none' : '';
         const promo = document.getElementById('guest-promo');
-        if (promo) promo.style.display = guest ? 'block' : 'none';
-        set('panel-query', guest);
-        set('btn-open-archives', guest);
-        set('btn-open-submit', guest);
+        if (promo) promo.style.display = restricted ? 'block' : 'none';
+        const pendingBanner = document.getElementById('pending-banner');
+        if (pendingBanner) pendingBanner.classList.toggle('hidden', !isPending);
+        set('btn-guest-login', !isGuest);
+        set('btn-guest-apply', !isGuest);
+        const protoLabel = document.getElementById('guest-protocol-label');
+        if (protoLabel) {
+            protoLabel.innerText = isPending
+                ? '[ PENDING CLEARANCE // LIMITED PROTOCOL ]'
+                : '[ GUEST ACCESS // PUBLIC TERMINAL ]';
+        }
+        set('panel-query', restricted);
+        set('btn-open-archives', restricted);
+        set('btn-open-submit', restricted);
         set('btn-open-admin', role !== 'admin');
         const filesTitle = document.querySelector('.view-title');
-        if (filesTitle) filesTitle.style.display = guest ? 'none' : '';
+        if (filesTitle) filesTitle.style.display = restricted ? 'none' : '';
     }
+
+    async function refreshPendingBanner() {
+        if (!authProfile || authProfile.role !== 'pending') return;
+        const callsignBadge = document.getElementById('pending-callsign-badge');
+        const titleEl = document.getElementById('pending-status-title');
+        const textEl = document.getElementById('pending-status-text');
+        const editBtn = document.getElementById('btn-pending-edit');
+        if (callsignBadge) callsignBadge.innerText = `CALLSIGN: ${(authProfile.callsign || '?').toUpperCase()}`;
+
+        const myDoc = (typeof dbGetMyPersonalDossier === 'function') ? await dbGetMyPersonalDossier() : null;
+        if (!myDoc) {
+            if (titleEl) titleEl.innerText = '[ APPLICATION STATUS // DOSSIER REQUIRED ]';
+            if (textEl) textEl.innerText = 'Your account is active in pending mode, but your main character dossier has not been submitted yet. Complete your dossier in the HR Terminal for Administrator review.';
+            if (editBtn) editBtn.innerText = '[ FILL OPERATIVE DOSSIER ]';
+        } else if (myDoc.mod_status === 'rejected') {
+            if (titleEl) titleEl.innerText = '[ APPLICATION STATUS // REVISION REQUIRED ]';
+            if (textEl) textEl.innerText = `Your dossier (${myDoc.code} — ${myDoc.name}) was returned by the Administrator. Revise and resubmit it below, or reach out on Discord.`;
+            if (editBtn) editBtn.innerText = '[ EDIT & RESUBMIT DOSSIER ]';
+        } else {
+            if (titleEl) titleEl.innerText = '[ APPLICATION STATUS // PENDING MODERATION ]';
+            if (textEl) textEl.innerText = `Your application and dossier (${myDoc.code} — ${myDoc.name}) are queued for Administrator approval. Once approved, full terminal clearance will be granted.`;
+            if (editBtn) editBtn.innerText = '[ EDIT SUBMITTED DOSSIER ]';
+        }
+    }
+
+    async function applyAuthenticatedState(profile) {
+        const p = profile || (typeof authGuestProfile === 'function' ? authGuestProfile() : { id: null, callsign: 'GUEST', role: 'guest' });
+        authProfile = p;
+        if (typeof authUpdateBadge === 'function') authUpdateBadge(p);
+        applyRoleVisibility(p.role);
+
+        const approved = typeof authIsApprovedRole === 'function' ? authIsApprovedRole(p.role) : (p.role !== 'guest' && p.role !== 'pending');
+        if (approved && typeof dbClockStatus === 'function') {
+            const clk = await dbClockStatus();
+            applyClockUI(clk);
+        } else {
+            applyClockUI(null);
+        }
+
+        if (typeof dbLoadContent === 'function') {
+            await dbLoadContent();
+            if (typeof populateDistricts === 'function') populateDistricts();
+            if (typeof renderCards === 'function') renderCards();
+        }
+        if (p.role === 'pending') await refreshPendingBanner();
+        if (typeof authSyncKeycardProfile === 'function') authSyncKeycardProfile(p);
+    }
+    window.applyAuthenticatedState = applyAuthenticatedState;
+    window.refreshPendingBanner = refreshPendingBanner;
 
     // CLOCK: кнопка и ранг по состоянию последнего события
     function applyClockUI(clk) {
@@ -101,12 +172,118 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // AUTH: выход + админ-реестр
-    const btnLogout = document.getElementById('btn-logout');
-    if (btnLogout) btnLogout.addEventListener('click', async () => {
+    // AUTH: выход, модалка входа/регистрации, админ-реестр
+    const doLogout = async () => {
         playSound(sfx.click);
         await authSignOut();
         location.reload();
+    };
+    const btnLogout = document.getElementById('btn-logout');
+    if (btnLogout) btnLogout.addEventListener('click', doLogout);
+    const btnPendingLogout = document.getElementById('btn-pending-logout');
+    if (btnPendingLogout) btnPendingLogout.addEventListener('click', doLogout);
+
+    const bindOpenAuth = (id, mode) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', () => { playSound(sfx.click); authOpenModal(mode); });
+    };
+    bindOpenAuth('btn-guest-login', 'login');
+    bindOpenAuth('btn-header-login', 'login');
+    bindOpenAuth('btn-guest-apply', 'apply');
+    bindOpenAuth('btn-header-apply', 'apply');
+
+    const btnCloseAuth = document.getElementById('btn-close-auth');
+    if (btnCloseAuth) btnCloseAuth.addEventListener('click', authCloseModal);
+    const authBackdrop = document.getElementById('auth-modal-backdrop');
+    if (authBackdrop) authBackdrop.addEventListener('click', authCloseModal);
+    const authTabLogin = document.getElementById('auth-tab-login');
+    if (authTabLogin) authTabLogin.addEventListener('click', () => { playSound(sfx.click); authSetModalTab('login'); });
+    const authTabApply = document.getElementById('auth-tab-apply');
+    if (authTabApply) authTabApply.addEventListener('click', () => { playSound(sfx.click); authSetModalTab('apply'); });
+
+    const loginCallsignInput = document.getElementById('auth-login-callsign');
+    const loginInput = document.getElementById('auth-login-code');
+    const loginBtn = document.getElementById('auth-login-submit');
+    const loginMsg = document.getElementById('auth-login-msg');
+    let authBusy = false;
+
+    async function handleModalLogin() {
+        if (authBusy || !loginInput || !loginCallsignInput) return;
+        const cs = loginCallsignInput.value.trim();
+        const pw = loginInput.value;
+        if (!cs || !pw) {
+            if (loginMsg) loginMsg.innerText = '> ENTER CALLSIGN AND ACCESS CODE';
+            playSound(sfx.scannerUse);
+            return;
+        }
+        authBusy = true;
+        if (loginMsg) loginMsg.innerText = '> VALIDATING...';
+        const res = await authSignInByCode(`${cs}-${pw}`);
+        authBusy = false;
+        if (!res.ok) {
+            if (loginMsg) loginMsg.innerText = '> ' + res.message;
+            playSound(sfx.scannerUse);
+            return;
+        }
+        loginCallsignInput.value = '';
+        loginInput.value = '';
+        authCloseModal();
+        await applyAuthenticatedState(res.profile);
+        addSystemLog(`IDENTITY CONFIRMED: ${(res.profile.callsign || '?').toUpperCase()} [${(res.profile.role || 'base').toUpperCase()}]`);
+        playSound(sfx.docOpen);
+    }
+    if (loginBtn) loginBtn.addEventListener('click', handleModalLogin);
+    if (loginCallsignInput) loginCallsignInput.addEventListener('keydown', e => { if (e.key === 'Enter' && loginInput) loginInput.focus(); });
+    if (loginInput) loginInput.addEventListener('keydown', e => { if (e.key === 'Enter') handleModalLogin(); });
+
+    const applyCallsignInput = document.getElementById('auth-apply-callsign');
+    const applyBtn = document.getElementById('auth-apply-submit');
+    const applyPass1 = document.getElementById('auth-apply-password');
+    const applyPass2 = document.getElementById('auth-apply-password2');
+    const applyMsg = document.getElementById('auth-apply-msg');
+
+    async function handleModalApply() {
+        if (authBusy || !applyCallsignInput || !applyPass1 || !applyPass2) return;
+        authBusy = true;
+        if (applyMsg) applyMsg.innerText = '> CREATING APPLICATION ACCOUNT...';
+        const res = await authSignUp(applyCallsignInput.value, applyPass1.value, applyPass2.value);
+        authBusy = false;
+        if (!res.ok) {
+            if (applyMsg) applyMsg.innerText = '> ' + res.message;
+            playSound(sfx.scannerUse);
+            return;
+        }
+        applyCallsignInput.value = '';
+        applyPass1.value = '';
+        applyPass2.value = '';
+        authCloseModal();
+        await applyAuthenticatedState(res.profile);
+        addSystemLog(`APPLICATION ACCOUNT CREATED: ${(res.profile.callsign || '?').toUpperCase()} [PENDING]`);
+        if (typeof wizOpen === 'function') wizOpen({ forApplication: true });
+    }
+    if (applyBtn) applyBtn.addEventListener('click', handleModalApply);
+    if (applyPass2) applyPass2.addEventListener('keydown', e => { if (e.key === 'Enter') handleModalApply(); });
+
+    const btnPendingEdit = document.getElementById('btn-pending-edit');
+    if (btnPendingEdit) btnPendingEdit.addEventListener('click', () => {
+        playSound(sfx.click);
+        if (typeof wizOpen === 'function') wizOpen({ forApplication: true });
+    });
+
+    const btnPendingRefresh = document.getElementById('btn-pending-refresh');
+    if (btnPendingRefresh) btnPendingRefresh.addEventListener('click', async () => {
+        playSound(sfx.click);
+        btnPendingRefresh.disabled = true;
+        btnPendingRefresh.innerText = '[ CHECKING... ]';
+        const fresh = await authFetchProfile();
+        btnPendingRefresh.disabled = false;
+        btnPendingRefresh.innerText = '[ CHECK STATUS ]';
+        if (fresh) {
+            await applyAuthenticatedState(fresh);
+            addSystemLog(fresh.role === 'pending'
+                ? 'STATUS: STILL PENDING MODERATION'
+                : `CLEARANCE UPDATED: ${fresh.role.toUpperCase()}`);
+        }
     });
     const btnOpenAdmin = document.getElementById('btn-open-admin');
     if (btnOpenAdmin) btnOpenAdmin.addEventListener('click', () => {
@@ -251,30 +428,21 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof dataReady !== 'undefined') await dataReady;
         if (typeof populateDistricts === 'function') populateDistricts();
 
-        // --- AUTH GATE: идентификация перед доступом к базе ---
+        // --- AUTH: авто-гость при отсутствии сессии ---
         if (typeof AUTH_ON !== 'undefined' && AUTH_ON) {
             const sess = await authGetSession();
-            if (!sess) authProfile = await authGateAwait();
-            else if (!authProfile) authProfile = await authFetchProfile();
-            if (authProfile) {
-                authUpdateBadge(authProfile);
-                applyRoleVisibility(authProfile.role);
-                if (typeof dbClockStatus === 'function') {
-                    const clk = await dbClockStatus();
-                    applyClockUI(clk);
-                }
-                if (typeof dbLoadContent === 'function') {
-                    await dbLoadContent();
-                    if (typeof populateDistricts === 'function') populateDistricts();
-                }
-                const idLine = document.createElement('div');
-                idLine.className = 'theme-text text-xs md:text-sm font-mono-custom opacity-80 w-full';
-                idLine.innerText = `> IDENTITY CONFIRMED: ${(authProfile.callsign || 'unknown').toUpperCase()} [ROLE: ${(authProfile.role || 'base').toUpperCase()}]`;
-                boot_text.appendChild(idLine);
-                await new Promise(r => setTimeout(r, 500));
-            }
+            if (sess && !authProfile) authProfile = await authFetchProfile();
+            if (!authProfile) authProfile = authGuestProfile();
+            await applyAuthenticatedState(authProfile);
+            const idLine = document.createElement('div');
+            idLine.className = 'theme-text text-xs md:text-sm font-mono-custom opacity-80 w-full';
+            idLine.innerText = authProfile.role === 'guest'
+                ? '> PUBLIC TERMINAL MODE [ROLE: GUEST]'
+                : `> IDENTITY CONFIRMED: ${(authProfile.callsign || 'unknown').toUpperCase()} [ROLE: ${(authProfile.role || 'base').toUpperCase()}]`;
+            boot_text.appendChild(idLine);
+            await new Promise(r => setTimeout(r, 400));
         } else {
-            addSystemLog('AUTH OFFLINE: SUPABASE NOT CONFIGURED', true);
+            addSystemLog('AUTH OFFLINE: POCKETBASE NOT CONFIGURED', true);
         }
 
         // --- ФИНАЛЬНЫЙ ЭПИЛОГ: общий путь для обычного бута и SKIP ---

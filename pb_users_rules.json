@@ -1,0 +1,23 @@
+{
+  "name": "users",
+  "type": "auth",
+  "listRule": "id = @request.auth.id || @request.auth.role = \"admin\"",
+  "viewRule": "id = @request.auth.id || @request.auth.role = \"admin\"",
+  "createRule": "@request.body.role = \"pending\" && @request.body.callsign != \"\"",
+  "updateRule": "@request.auth.role = \"admin\"",
+  "deleteRule": "@request.auth.role = \"admin\"",
+  "customFields": [
+    {
+      "name": "callsign",
+      "type": "text",
+      "required": true
+    },
+    {
+      "name": "role",
+      "type": "select",
+      "maxSelect": 1,
+      "required": true,
+      "values": ["guest", "pending", "base", "extended", "admin"]
+    }
+  ]
+}

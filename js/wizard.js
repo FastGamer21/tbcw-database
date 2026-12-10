@@ -26,6 +26,7 @@ let wizImageSeq = 0;
 let wizDraftRestored = false;
 let wizKind = 'personal'; // personal | lore | archive
 let wizDraftAudioLost = false;
+let wizSubmitted = false;
 let wizEncryptionTimeout = null;
 let wizProgressInterval = null;
 
@@ -159,6 +160,7 @@ function renderWizKindButtons() {
         ['archive', 'ARCHIVE DOC']
     ];
     const visible = (role === 'extended' || role === 'admin') ? all : [all[0]];
+    if (role !== 'extended' && role !== 'admin') wizKind = 'personal';
     row.innerHTML = '';
     visible.forEach(([k, label]) => {
         const b = document.createElement('button');
@@ -220,7 +222,7 @@ function wizRenderValidation(d) {
     const b = v.blockers.map(x => `<div class="text-red-500">✕ ${x}</div>`).join('');
     const w = v.warnings.map(x => `<div class="text-amber-500">! ${x}</div>`).join('');
     el.innerHTML = (b + w) || '<div class="theme-text">✓ ALL CHECKS PASSED. READY TO BUILD.</div>';
-    document.getElementById('wiz-build').style.display = v.blockers.length ? 'none' : '';
+    document.getElementById('wiz-build').style.display = (v.blockers.length || wizSubmitted) ? 'none' : '';
     return v;
 }
 
@@ -232,6 +234,80 @@ function wizRenderPreview() {
     wizRenderDossier(document.getElementById('wiz-preview'));
 }
 
+async function wizOpen(opts = {}) {
+    const submit_modal = document.getElementById('submit-modal');
+    const submit_box = document.getElementById('submit-box');
+    if (!submit_modal) return;
+
+    playSound(sfx.click);
+    addSystemLog(opts.forApplication ? 'Opening Operative Application Terminal' : 'Opening HR Registration Terminal');
+    submit_modal.classList.remove('hidden');
+
+    wizSubmitted = false;
+    const resBox = document.getElementById('wiz-results');
+    if (resBox) resBox.classList.add('hidden');
+    const buildBtn = document.getElementById('wiz-build');
+    if (buildBtn) buildBtn.style.display = '';
+
+    renderWizKindButtons();
+
+    if (!wizDraftRestored) {
+        wizDraftRestored = true;
+        if (!wizRestoreDraft()) wizAddReport();
+    }
+    if (!document.querySelectorAll('#wiz-reports .wiz-report').length) wizAddReport();
+
+    const role = (authProfile && authProfile.role) || 'base';
+    if (role !== 'pending' && typeof dbFetchDossierCodes === 'function') {
+        wizDbCodes = await dbFetchDossierCodes();
+    } else {
+        wizDbCodes = [];
+    }
+
+    wizEditingPbId = null;
+    if ((role === 'base' || role === 'pending') && typeof dbGetMyPersonalDossier === 'function') {
+        const myDoc = await dbGetMyPersonalDossier();
+        if (myDoc) {
+            wizEditingPbId = myDoc.id;
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+            setVal('wiz-id', myDoc.code);
+            setVal('wiz-name', myDoc.name);
+            setVal('wiz-age', myDoc.age || '');
+            setVal('wiz-district', myDoc.district);
+            setVal('wiz-aff', myDoc.affiliation);
+            setVal('wiz-grade', myDoc.grade);
+            setVal('wiz-status', myDoc.op_status);
+            setVal('wiz-rank', myDoc.rank);
+            setVal('wiz-tags', Array.isArray(myDoc.tags) ? myDoc.tags.join(', ') : '');
+            setVal('wiz-photo-url', myDoc.photo_url);
+            const repBox = document.getElementById('wiz-reports');
+            if (repBox && Array.isArray(myDoc.reports) && myDoc.reports.length) {
+                repBox.innerHTML = '';
+                myDoc.reports.forEach(r => wizAddReport({ title: r.title, audioUrl: r.audio, content: r.content }));
+            }
+            addSystemLog(`Loaded personal dossier ${myDoc.code} for editing.`);
+        }
+    }
+
+    const idEl = document.getElementById('wiz-id');
+    if (idEl && !idEl.value.trim()) {
+        if (role === 'pending') {
+            idEl.value = 'TBCW-' + String(Math.floor(100 + Math.random() * 900));
+        } else if (typeof dbNextFreeDossierCode === 'function') {
+            idEl.value = dbNextFreeDossierCode(wizDbCodes.map(c => c.code));
+        }
+    }
+    wizIdCheck(wizVal('wiz-id'));
+    wizGoStep(0);
+    wizRenderPreview();
+
+    setTimeout(() => {
+        submit_modal.classList.remove('opacity-0');
+        if (submit_box) submit_box.classList.add('window-open-active');
+        playSound(sfx.docOpen);
+    }, 10);
+}
+
 function setupWizardControls() {
     renderWizKindButtons();
     const submit_modal = document.getElementById('submit-modal');
@@ -240,62 +316,7 @@ function setupWizardControls() {
     const btn_close = document.getElementById('btn-close-submit');
 
     if (btn_open) {
-        btn_open.addEventListener('click', async () => {
-            playSound(sfx.click);
-            addSystemLog('Opening HR Registration Terminal');
-            submit_modal.classList.remove('hidden');
-
-            renderWizKindButtons(); // роль уже известна после входа
-
-            if (!wizDraftRestored) {
-                wizDraftRestored = true;
-                if (!wizRestoreDraft()) wizAddReport();
-            }
-            if (!document.querySelectorAll('#wiz-reports .wiz-report').length) wizAddReport();
-
-            if (typeof dbFetchDossierCodes === 'function') {
-                wizDbCodes = await dbFetchDossierCodes();
-            }
-
-            const role = (authProfile && authProfile.role) || 'base';
-            wizEditingPbId = null;
-            if (role === 'base' && typeof dbGetMyPersonalDossier === 'function') {
-                const myDoc = await dbGetMyPersonalDossier();
-                if (myDoc) {
-                    wizEditingPbId = myDoc.id;
-                    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
-                    setVal('wiz-id', myDoc.code);
-                    setVal('wiz-name', myDoc.name);
-                    setVal('wiz-age', myDoc.age || '');
-                    setVal('wiz-district', myDoc.district);
-                    setVal('wiz-aff', myDoc.affiliation);
-                    setVal('wiz-grade', myDoc.grade);
-                    setVal('wiz-status', myDoc.op_status);
-                    setVal('wiz-rank', myDoc.rank);
-                    setVal('wiz-tags', Array.isArray(myDoc.tags) ? myDoc.tags.join(', ') : '');
-                    setVal('wiz-photo-url', myDoc.photo_url);
-                    const repBox = document.getElementById('wiz-reports');
-                    if (repBox && Array.isArray(myDoc.reports) && myDoc.reports.length) {
-                        repBox.innerHTML = '';
-                        myDoc.reports.forEach(r => wizAddReport({ title: r.title, audioUrl: r.audio, content: r.content }));
-                    }
-                    addSystemLog(`Loaded personal dossier ${myDoc.code} for editing.`);
-                }
-            }
-
-            const idEl = document.getElementById('wiz-id');
-            if (idEl && !idEl.value.trim() && typeof dbNextFreeDossierCode === 'function') {
-                idEl.value = dbNextFreeDossierCode(wizDbCodes.map(c => c.code));
-            }
-            wizIdCheck(wizVal('wiz-id'));
-
-            wizRenderPreview();
-            setTimeout(() => {
-                submit_modal.classList.remove('opacity-0');
-                if (submit_box) submit_box.classList.add('window-open-active');
-                playSound(sfx.docOpen);
-            }, 10);
-        });
+        btn_open.addEventListener('click', () => wizOpen());
     }
 
     if (btn_close) {

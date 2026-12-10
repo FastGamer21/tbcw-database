@@ -6,7 +6,7 @@
     "system": false,
     "listRule": "user = @request.auth.id || @request.auth.role = \"admin\"",
     "viewRule": "user = @request.auth.id || @request.auth.role = \"admin\"",
-    "createRule": "@request.auth.id != \"\" && @request.auth.role != \"guest\" && @request.body.user = @request.auth.id",
+    "createRule": "@request.auth.id != \"\" && @request.auth.role != \"guest\" && @request.auth.role != \"pending\" && @request.body.user = @request.auth.id",
     "updateRule": null,
     "deleteRule": "@request.auth.role = \"admin\"",
     "fields": [

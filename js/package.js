@@ -97,6 +97,7 @@ async function wizBuild() {
 
         let pubMsg = 'AUTH OFFLINE';
         let pubOk = false;
+        let assignedCode = null;
         if (typeof AUTH_ON !== 'undefined' && AUTH_ON) {
             let pub;
             if (wizKind === 'archive') {
@@ -105,6 +106,7 @@ async function wizBuild() {
                 pub = await dbPublishDossier(d, files, wizKind === 'lore' ? 'lore' : 'personal', wizEditingPbId);
             }
             pubOk = !!pub.ok;
+            assignedCode = pub.code || null;
             pubMsg = pub.message || (pub.ok ? 'PUBLISHED' : 'FAILED');
             addSystemLog('DB PUBLISH: ' + pubMsg, !pub.ok);
         }
@@ -112,15 +114,26 @@ async function wizBuild() {
         document.getElementById('wiz-results').classList.remove('hidden');
         const pubEl = document.getElementById('wiz-pub-status');
         if (pubEl) {
-            pubEl.innerText = '> DB: ' + pubMsg;
+            pubEl.innerText = '> DB: ' + pubMsg + (assignedCode && assignedCode !== d.id ? ` [ID: ${assignedCode}]` : '');
             pubEl.classList.remove('hidden');
         }
         if (pubOk) {
+            if (assignedCode && assignedCode !== d.id) {
+                const idEl = document.getElementById('wiz-id');
+                if (idEl) idEl.value = assignedCode;
+            }
+            wizSubmitted = true;
             document.getElementById('wiz-build').style.display = 'none';
             if (typeof dbLoadContent === 'function') {
                 await dbLoadContent();
                 if (typeof populateDistricts === 'function') populateDistricts();
                 if (typeof renderCards === 'function') renderCards();
+            }
+            if (typeof window.refreshPendingBanner === 'function') {
+                await window.refreshPendingBanner();
+            }
+            if (typeof authSyncKeycardProfile === 'function' && authProfile) {
+                authSyncKeycardProfile(authProfile);
             }
             playSound(sfx.docOpen);
         } else {
