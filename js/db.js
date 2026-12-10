@@ -1,15 +1,87 @@
-// --- TBCW DB LAYER: PocketBase (Stage 1: Auth + Clock In/Out) ---
+// --- TBCW DB LAYER: PocketBase (Stage 2: Dossiers, Lore & Premoderation) ---
 
-// Загрузка контента по роли. На Этапе 1 досье и лор берутся из статики,
-// а для гостя статика скрывается (перенос в PocketBase запланирован на Этап 2).
+function dbResolveMediaUrl(record, rawPath) {
+    if (!rawPath || !record || !Array.isArray(record.media_files) || !record.media_files.length) return rawPath;
+    if (/^https?:\/\//i.test(rawPath)) return rawPath;
+    const base = rawPath.split('/').pop();
+    const dotIdx = base.lastIndexOf('.');
+    const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+    const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
+    const match = record.media_files.find(f => f === base || (f.startsWith(stem) && f.endsWith(ext)));
+    return match ? authClient.files.getURL(record, match) : rawPath;
+}
+
+function dbMapDossier(r) {
+    const reports = Array.isArray(r.reports) ? r.reports.map(rep => ({
+        ...rep,
+        audio: rep.audio ? dbResolveMediaUrl(r, rep.audio) : ''
+    })) : [];
+    const photo = r.photo_file ? authClient.files.getURL(r, r.photo_file) : (r.photo_url || '');
+    return {
+        id: r.code,
+        name: r.name,
+        age: r.age || 0,
+        district: r.district || 'Unknown',
+        affiliation: r.affiliation || 'Unknown',
+        grade: r.grade || 'Grade 9',
+        status: r.op_status || 'Active',
+        rank: r.rank || undefined,
+        last_update: r.last_update || '',
+        photo,
+        tags: Array.isArray(r.tags) ? r.tags : [],
+        reports
+    };
+}
+
+// Загрузка контента по роли из PocketBase
 async function dbLoadContent() {
     if (!authClient || !authProfile) return;
 
     const isGuest = authProfile.role === 'guest';
     if (isGuest) {
+        if (typeof dossiers !== 'undefined') dossiers.length = 0;
         if (typeof lore_chapters !== 'undefined') lore_chapters.length = 0;
         archiveListScrambled = false;
-        dbFillGuestBrief([]);
+        try {
+            const briefRows = await authClient.collection('lore_docs').getFullList({
+                filter: 'mod_status = "approved" && is_public_brief = true',
+                sort: 'doc_id'
+            });
+            dbFillGuestBrief(briefRows);
+        } catch (e) {
+            console.error('GUEST BRIEF LOAD FAILED:', e?.message || e);
+            dbFillGuestBrief([]);
+        }
+        return;
+    }
+
+    try {
+        const pbDossiers = await authClient.collection('dossiers').getFullList({
+            filter: 'mod_status = "approved"',
+            sort: 'code'
+        });
+        if (pbDossiers.length && typeof dossiers !== 'undefined') {
+            dossiers.splice(0, dossiers.length, ...pbDossiers.map(dbMapDossier));
+        }
+    } catch (e) {
+        console.error('DOSSIERS LOAD FAILED:', e?.message || e);
+    }
+
+    try {
+        const pbLore = await authClient.collection('lore_docs').getFullList({
+            filter: 'mod_status = "approved"',
+            sort: 'doc_id'
+        });
+        if (pbLore.length && typeof lore_chapters !== 'undefined') {
+            lore_chapters.splice(0, lore_chapters.length, ...pbLore.map(r => ({
+                id: r.doc_id,
+                title: r.title,
+                category: r.category || 'lore',
+                content: r.content
+            })));
+        }
+    } catch (e) {
+        console.error('LORE LOAD FAILED:', e?.message || e);
     }
 }
 
@@ -28,14 +100,76 @@ function dbFillGuestBrief(briefRows) {
         : '<div class="text-gray-600 text-[10px]">> BRIEF ARCHIVES COMING SOON.</div>';
 }
 
-// --- ПУБЛИКАЦИЯ (будет подключена к PocketBase на Этапе 2) ---
+// --- ПУБЛИКАЦИЯ (PocketBase + премодерация) ---
 
 async function dbPublishDossier(data, media, kind = 'personal') {
-    return { ok: false, message: 'DOSSIER DB MIGRATION PENDING (STAGE 2)' };
+    if (!authClient || !authProfile) return { ok: false, message: 'AUTH OFFLINE' };
+    if (authProfile.role === 'guest') return { ok: false, message: 'GUEST CANNOT PUBLISH' };
+
+    const modStatus = authProfile.role === 'admin' ? 'approved' : 'pending';
+    const fd = new FormData();
+    fd.append('code', data.id);
+    fd.append('name', data.name);
+    fd.append('age', String(data.age || 0));
+    fd.append('district', data.district || '');
+    fd.append('affiliation', data.affiliation || '');
+    fd.append('grade', data.grade || '');
+    fd.append('op_status', data.status || 'Active');
+    if (data.rank) fd.append('rank', data.rank);
+    fd.append('last_update', data.last_update || '');
+    fd.append('photo_url', data.photo || '');
+    fd.append('tags', JSON.stringify(data.tags || []));
+    fd.append('reports', JSON.stringify(data.reports || []));
+    fd.append('kind', kind);
+    fd.append('mod_status', modStatus);
+    fd.append('author', authProfile.id);
+    if (media && media.message) fd.append('note', media.message);
+
+    if (media && media.photo) {
+        fd.append('photo_file', media.photo, media.photoName || `${data.id}.jpg`);
+    }
+    if (media && Array.isArray(media.audio)) {
+        media.audio.forEach(a => fd.append('media_files', a.blob, a.name));
+    }
+    if (media && Array.isArray(media.images)) {
+        media.images.forEach(img => fd.append('media_files', img.blob, img.name));
+    }
+
+    try {
+        await authClient.collection('dossiers').create(fd);
+        return { ok: true, message: modStatus === 'approved' ? 'PUBLISHED' : 'SENT FOR MODERATION (PENDING)' };
+    } catch (e) {
+        console.error('PUBLISH DOSSIER FAILED:', e?.message || e);
+        return { ok: false, message: e?.message || 'PUBLISH FAILED' };
+    }
 }
 
 async function dbPublishLore(doc, media) {
-    return { ok: false, message: 'LORE DB MIGRATION PENDING (STAGE 2)' };
+    if (!authClient || !authProfile) return { ok: false, message: 'AUTH OFFLINE' };
+    if (authProfile.role === 'guest') return { ok: false, message: 'GUEST CANNOT PUBLISH' };
+
+    const modStatus = authProfile.role === 'admin' ? 'approved' : 'pending';
+    const fd = new FormData();
+    fd.append('doc_id', doc.doc_id);
+    fd.append('title', doc.title);
+    fd.append('category', doc.category || 'lore');
+    fd.append('content', doc.content);
+    fd.append('is_public_brief', 'false');
+    fd.append('mod_status', modStatus);
+    fd.append('author', authProfile.id);
+    if (media && media.message) fd.append('note', media.message);
+
+    if (media && Array.isArray(media.images)) {
+        media.images.forEach(img => fd.append('media_files', img.blob, img.name));
+    }
+
+    try {
+        await authClient.collection('lore_docs').create(fd);
+        return { ok: true, message: modStatus === 'approved' ? 'PUBLISHED' : 'SENT FOR MODERATION (PENDING)' };
+    } catch (e) {
+        console.error('PUBLISH LORE FAILED:', e?.message || e);
+        return { ok: false, message: e?.message || 'PUBLISH FAILED' };
+    }
 }
 
 // --- АДМИН: очередь апрува + миграция ---
@@ -43,15 +177,110 @@ async function dbPublishLore(doc, media) {
 async function dbAdminQueue() {
     const container = document.getElementById('admin-queue-list');
     if (!container) return;
-    container.innerHTML = '<div class="text-gray-600 text-[10px]">>> QUEUE EMPTY. DOSSIER MODERATION AVAILABLE IN STAGE 2.</div>';
+    if (!authClient || !authProfile || authProfile.role !== 'admin') {
+        container.innerHTML = '<div class="text-gray-600 text-[10px]">>> ADMIN ACCESS REQUIRED.</div>';
+        return;
+    }
+
+    try {
+        const [pendDossiers, pendLore] = await Promise.all([
+            authClient.collection('dossiers').getFullList({ filter: 'mod_status = "pending"', expand: 'author', sort: '-created' }),
+            authClient.collection('lore_docs').getFullList({ filter: 'mod_status = "pending"', expand: 'author', sort: '-created' })
+        ]);
+
+        const rows = [
+            ...pendDossiers.map(r => ({ table: 'dossiers', id: r.id, code: r.code, title: r.name, author: r.expand?.author?.callsign || 'unknown', note: r.note || '' })),
+            ...pendLore.map(r => ({ table: 'lore_docs', id: r.id, code: r.doc_id, title: r.title, author: r.expand?.author?.callsign || 'unknown', note: r.note || '' }))
+        ];
+
+        if (!rows.length) {
+            container.innerHTML = '<div class="text-gray-600 text-[10px]">>> QUEUE EMPTY.</div>';
+            return;
+        }
+
+        container.innerHTML = rows.map(r => `
+            <div class="border theme-border p-2.5 bg-black/50 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <div class="text-[10px] theme-text font-mono-custom">${r.table.toUpperCase()} // ${r.code}</div>
+                    <div class="text-xs text-gray-200 font-bold truncate">${r.title}</div>
+                    <div class="text-[10px] text-gray-500">BY: ${r.author}${r.note ? ' — ' + r.note : ''}</div>
+                </div>
+                <div class="flex gap-1.5 shrink-0">
+                    <button class="admin-approve px-2 py-1 text-[10px] border border-emerald-500/60 text-emerald-400 hover:bg-emerald-500/20" data-table="${r.table}" data-id="${r.id}" data-status="approved">[ APPROVE ]</button>
+                    <button class="admin-reject px-2 py-1 text-[10px] border border-red-500/60 text-red-400 hover:bg-red-500/20" data-table="${r.table}" data-id="${r.id}" data-status="rejected">[ REJECT ]</button>
+                </div>
+            </div>`).join('');
+    } catch (e) {
+        console.error('ADMIN QUEUE FAILED:', e?.message || e);
+        container.innerHTML = '<div class="text-red-400 text-[10px]">>> QUEUE LOAD FAILED.</div>';
+    }
 }
 
 async function dbSetStatus(table, id, status) {
-    return false;
+    if (!authClient || !authProfile || authProfile.role !== 'admin') return false;
+    try {
+        await authClient.collection(table).update(id, { mod_status: status });
+        return true;
+    } catch (e) {
+        console.error('SET STATUS FAILED:', e?.message || e);
+        return false;
+    }
 }
 
 async function dbMigrateStatic() {
-    return { ok: false, message: 'AVAILABLE IN STAGE 2' };
+    if (!authClient || !authProfile || authProfile.role !== 'admin') {
+        return { ok: false, message: 'ADMIN ONLY' };
+    }
+    let dCount = 0, lCount = 0;
+    try {
+        const existingD = await authClient.collection('dossiers').getFullList({ fields: 'code' });
+        const dCodes = new Set(existingD.map(r => r.code));
+        if (typeof dossiers !== 'undefined') {
+            for (const d of dossiers) {
+                if (dCodes.has(d.id)) continue;
+                await authClient.collection('dossiers').create({
+                    code: d.id,
+                    name: d.name,
+                    age: d.age || 0,
+                    district: d.district || '',
+                    affiliation: d.affiliation || '',
+                    grade: d.grade || '',
+                    op_status: d.status || 'Active',
+                    rank: d.rank || '',
+                    last_update: d.last_update || '',
+                    photo_url: d.photo || '',
+                    tags: d.tags || [],
+                    reports: d.reports || [],
+                    kind: 'personal',
+                    mod_status: 'approved',
+                    author: authProfile.id
+                });
+                dCount++;
+            }
+        }
+
+        const existingL = await authClient.collection('lore_docs').getFullList({ fields: 'doc_id' });
+        const lCodes = new Set(existingL.map(r => r.doc_id));
+        if (typeof lore_chapters !== 'undefined') {
+            for (const c of lore_chapters) {
+                if (lCodes.has(c.id)) continue;
+                await authClient.collection('lore_docs').create({
+                    doc_id: c.id,
+                    title: c.title,
+                    category: c.category || 'lore',
+                    content: c.content,
+                    is_public_brief: false,
+                    mod_status: 'approved',
+                    author: authProfile.id
+                });
+                lCount++;
+            }
+        }
+        return { ok: true, message: `MIGRATED ${dCount} DOSSIERS, ${lCount} LORE` };
+    } catch (e) {
+        console.error('MIGRATION FAILED:', e?.message || e);
+        return { ok: false, message: e?.message || 'MIGRATION ERROR' };
+    }
 }
 
 // Биндинг админ-очереди (вызывается один раз из main.js)

@@ -1,0 +1,385 @@
+[
+  {
+    "id": "tbcw_dossiers",
+    "name": "dossiers",
+    "type": "base",
+    "system": false,
+    "listRule": "(@request.auth.id != \"\" && @request.auth.role != \"guest\" && mod_status = \"approved\") || author = @request.auth.id || @request.auth.role = \"admin\"",
+    "viewRule": "(@request.auth.id != \"\" && @request.auth.role != \"guest\" && mod_status = \"approved\") || author = @request.auth.id || @request.auth.role = \"admin\"",
+    "createRule": "@request.auth.id != \"\" && @request.auth.role != \"guest\" && (@request.auth.role = \"admin\" || (@request.body.mod_status = \"pending\" && @request.body.author = @request.auth.id))",
+    "updateRule": "@request.auth.role = \"admin\"",
+    "deleteRule": "@request.auth.role = \"admin\"",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_code",
+        "name": "code",
+        "presentable": true,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_name",
+        "name": "name",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number_age",
+        "name": "age",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "text_district",
+        "name": "district",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_affiliation",
+        "name": "affiliation",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_grade",
+        "name": "grade",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_op_status",
+        "name": "op_status",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_rank",
+        "name": "rank",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_last_update",
+        "name": "last_update",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_photo_url",
+        "name": "photo_url",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "file_photo",
+        "maxSelect": 1,
+        "maxSize": 5242880,
+        "name": "photo_file",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "file"
+      },
+      {
+        "hidden": false,
+        "id": "json_tags",
+        "maxSize": 100000,
+        "name": "tags",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json_reports",
+        "maxSize": 2000000,
+        "name": "reports",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "file_media_dossiers",
+        "maxSelect": 20,
+        "maxSize": 20971520,
+        "name": "media_files",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "file"
+      },
+      {
+        "hidden": false,
+        "id": "select_kind",
+        "maxSelect": 1,
+        "name": "kind",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "personal",
+          "lore"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "select_mod_status_dossiers",
+        "maxSelect": 1,
+        "name": "mod_status",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "hidden": false,
+        "id": "relation_author_dossiers",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "author",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text_note_dossiers",
+        "name": "note",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate_created_dossiers",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate_updated_dossiers",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_dossiers_code` ON `dossiers` (`code`)",
+      "CREATE INDEX `idx_dossiers_mod_status` ON `dossiers` (`mod_status`)"
+    ]
+  },
+  {
+    "id": "tbcw_lore_docs",
+    "name": "lore_docs",
+    "type": "base",
+    "system": false,
+    "listRule": "(mod_status = \"approved\" && is_public_brief = true) || (@request.auth.id != \"\" && @request.auth.role != \"guest\" && mod_status = \"approved\") || author = @request.auth.id || @request.auth.role = \"admin\"",
+    "viewRule": "(mod_status = \"approved\" && is_public_brief = true) || (@request.auth.id != \"\" && @request.auth.role != \"guest\" && mod_status = \"approved\") || author = @request.auth.id || @request.auth.role = \"admin\"",
+    "createRule": "@request.auth.id != \"\" && @request.auth.role != \"guest\" && (@request.auth.role = \"admin\" || (@request.body.mod_status = \"pending\" && @request.body.author = @request.auth.id))",
+    "updateRule": "@request.auth.role = \"admin\"",
+    "deleteRule": "@request.auth.role = \"admin\"",
+    "fields": [
+      {
+        "autogeneratePattern": "[a-z0-9]{15}",
+        "hidden": false,
+        "id": "text3208210256",
+        "max": 15,
+        "min": 15,
+        "name": "id",
+        "pattern": "^[a-z0-9]+$",
+        "presentable": false,
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_doc_id",
+        "name": "doc_id",
+        "presentable": true,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text_title",
+        "name": "title",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "select_category",
+        "maxSelect": 1,
+        "name": "category",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "branch",
+          "lore"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "text_content",
+        "name": "content",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool_public_brief",
+        "name": "is_public_brief",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "file_media_lore",
+        "maxSelect": 20,
+        "maxSize": 20971520,
+        "name": "media_files",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "file"
+      },
+      {
+        "hidden": false,
+        "id": "select_mod_status_lore",
+        "maxSelect": 1,
+        "name": "mod_status",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "select",
+        "values": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "_pb_users_auth_",
+        "hidden": false,
+        "id": "relation_author_lore",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "author",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text_note_lore",
+        "name": "note",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate_created_lore",
+        "name": "created",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate_updated_lore",
+        "name": "updated",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX `idx_lore_docs_doc_id` ON `lore_docs` (`doc_id`)",
+      "CREATE INDEX `idx_lore_docs_mod_status` ON `lore_docs` (`mod_status`)"
+    ]
+  }
+]
