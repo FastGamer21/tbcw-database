@@ -61,8 +61,7 @@ async function dbLoadContent() {
     if (!authClient) return;
 
     const role = (authProfile && authProfile.role) || 'guest';
-    const isRestricted = role === 'guest' || role === 'pending';
-    if (isRestricted) {
+    if (role === 'guest' || role === 'pending') {
         if (typeof dossiers !== 'undefined') dossiers.length = 0;
         if (typeof lore_chapters !== 'undefined') lore_chapters.length = 0;
         archiveListScrambled = false;
@@ -73,7 +72,7 @@ async function dbLoadContent() {
             });
             dbFillGuestBrief(briefRows);
         } catch (e) {
-            console.error('GUEST BRIEF LOAD FAILED:', e?.message || e);
+            console.error('GUEST BRIEF LOAD FAILED:', getErrorMessage(e));
             dbFillGuestBrief([]);
         }
         return;
@@ -88,7 +87,7 @@ async function dbLoadContent() {
             dossiers.splice(0, dossiers.length, ...pbDossiers.map(dbMapDossier));
         }
     } catch (e) {
-        console.error('DOSSIERS LOAD FAILED:', e?.message || e);
+        console.error('DOSSIERS LOAD FAILED:', getErrorMessage(e));
     }
 
     try {
@@ -105,21 +104,27 @@ async function dbLoadContent() {
             })));
         }
     } catch (e) {
-        console.error('LORE LOAD FAILED:', e?.message || e);
+        console.error('LORE LOAD FAILED:', getErrorMessage(e));
     }
+}
+
+async function dbReloadContentAndUI() {
+    await dbLoadContent();
+    if (typeof populateDistricts === 'function') populateDistricts();
+    if (typeof renderCards === 'function') renderCards();
 }
 
 // --- Гостевая витрина ---
 
 function dbFillGuestBrief(briefRows) {
-    const target = document.getElementById('guest-brief');
+    const target = byId('guest-brief');
     if (!target) return;
     target.innerHTML = (briefRows && briefRows.length)
         ? briefRows.map(r => `
             <div class="border theme-border p-3 bg-black/40 mb-2">
-                <div class="text-[9px] theme-text font-mono-custom tracking-widest mb-1">${r.doc_id}</div>
-                <div class="theme-text font-bold text-xs mb-1">${r.title}</div>
-                <div class="text-gray-500 text-[11px] leading-relaxed">${(typeof parseLogText === 'function' ? parseLogText(r.content) : r.content).slice(0, 220)}…</div>
+                <div class="text-[9px] theme-text font-mono-custom tracking-widest mb-1">${escapeHtml(r.doc_id)}</div>
+                <div class="theme-text font-bold text-xs mb-1">${escapeHtml(r.title)}</div>
+                <div class="text-gray-500 text-[11px] leading-relaxed">${renderParsedText(r.content).slice(0, 220)}…</div>
             </div>`).join('')
         : '<div class="text-gray-600 text-[10px]">> BRIEF ARCHIVES COMING SOON.</div>';
 }
@@ -132,7 +137,7 @@ async function dbFetchDossierCodes() {
         const rows = await authClient.collection('dossiers').getFullList({ fields: 'id,code' });
         return rows.map(r => ({ id: r.id, code: r.code }));
     } catch (e) {
-        console.error('FETCH DOSSIER CODES FAILED:', e?.message || e);
+        console.error('FETCH DOSSIER CODES FAILED:', getErrorMessage(e));
         return [];
     }
 }
@@ -149,6 +154,10 @@ function dbNextFreeDossierCode(codes) {
     return 'TBCW-' + String(maxNum + 1).padStart(3, '0');
 }
 
+function dbRandomDossierCode() {
+    return 'TBCW-' + String(Math.floor(100 + Math.random() * 900));
+}
+
 async function dbGetMyPersonalDossier(userId = null) {
     const uid = userId || (authProfile && authProfile.id);
     if (!authClient || !uid) return null;
@@ -162,47 +171,48 @@ async function dbGetMyPersonalDossier(userId = null) {
     }
 }
 
+function dbBuildDossierFormData(data, media, kind, modStatus, codeVal) {
+    const fd = new FormData();
+    fd.append('code', codeVal);
+    fd.append('name', data.name);
+    fd.append('age', String(data.age || 0));
+    fd.append('district', data.district || '');
+    fd.append('affiliation', data.affiliation || '');
+    fd.append('grade', data.grade || '');
+    fd.append('op_status', data.status || 'Active');
+    if (data.rank) fd.append('rank', data.rank);
+    fd.append('last_update', data.last_update || '');
+    fd.append('photo_url', data.photo || '');
+    fd.append('tags', JSON.stringify(data.tags || []));
+    fd.append('reports', JSON.stringify(data.reports || []));
+    fd.append('kind', kind);
+    fd.append('mod_status', modStatus);
+    fd.append('author', authProfile.id);
+
+    if (media && media.message) fd.append('note', media.message);
+    if (media && media.photo) {
+        fd.append('photo_file', media.photo, media.photoName || `${codeVal}.jpg`);
+    }
+    if (media && Array.isArray(media.audio)) {
+        media.audio.forEach(a => fd.append('media_files', a.blob, a.name));
+    }
+    if (media && Array.isArray(media.images)) {
+        media.images.forEach(img => fd.append('media_files', img.blob, img.name));
+    }
+    return fd;
+}
+
 async function dbPublishDossier(data, media, kind = 'personal', existingPbId = null) {
     if (!authClient || !authProfile || !authProfile.id) return { ok: false, message: 'AUTH OFFLINE' };
     if (authProfile.role === 'guest') return { ok: false, message: 'GUEST CANNOT PUBLISH' };
 
     const modStatus = authProfile.role === 'admin' ? 'approved' : 'pending';
-    const buildFormData = (codeVal) => {
-        const fd = new FormData();
-        fd.append('code', codeVal);
-        fd.append('name', data.name);
-        fd.append('age', String(data.age || 0));
-        fd.append('district', data.district || '');
-        fd.append('affiliation', data.affiliation || '');
-        fd.append('grade', data.grade || '');
-        fd.append('op_status', data.status || 'Active');
-        if (data.rank) fd.append('rank', data.rank);
-        fd.append('last_update', data.last_update || '');
-        fd.append('photo_url', data.photo || '');
-        fd.append('tags', JSON.stringify(data.tags || []));
-        fd.append('reports', JSON.stringify(data.reports || []));
-        fd.append('kind', kind);
-        fd.append('mod_status', modStatus);
-        fd.append('author', authProfile.id);
-        if (media && media.message) fd.append('note', media.message);
-
-        if (media && media.photo) {
-            fd.append('photo_file', media.photo, media.photoName || `${codeVal}.jpg`);
-        }
-        if (media && Array.isArray(media.audio)) {
-            media.audio.forEach(a => fd.append('media_files', a.blob, a.name));
-        }
-        if (media && Array.isArray(media.images)) {
-            media.images.forEach(img => fd.append('media_files', img.blob, img.name));
-        }
-        return fd;
-    };
-
     let codeToUse = data.id;
     const maxAttempts = existingPbId ? 1 : 5;
+
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
-            const fd = buildFormData(codeToUse);
+            const fd = dbBuildDossierFormData(data, media, kind, modStatus, codeToUse);
             if (existingPbId) {
                 await authClient.collection('dossiers').update(existingPbId, fd);
             } else {
@@ -216,11 +226,11 @@ async function dbPublishDossier(data, media, kind = 'personal', existingPbId = n
         } catch (e) {
             const codeCollision = !existingPbId && e?.data?.data?.code && attempt < maxAttempts - 1;
             if (codeCollision) {
-                codeToUse = 'TBCW-' + String(Math.floor(100 + Math.random() * 900));
+                codeToUse = dbRandomDossierCode();
                 continue;
             }
-            console.error('PUBLISH DOSSIER FAILED:', e?.message || e);
-            return { ok: false, message: e?.message || 'PUBLISH FAILED' };
+            console.error('PUBLISH DOSSIER FAILED:', getErrorMessage(e));
+            return { ok: false, message: getErrorMessage(e, 'PUBLISH FAILED') };
         }
     }
     return { ok: false, message: 'PUBLISH FAILED' };
@@ -249,15 +259,126 @@ async function dbPublishLore(doc, media) {
         await authClient.collection('lore_docs').create(fd);
         return { ok: true, message: modStatus === 'approved' ? 'PUBLISHED' : 'SENT FOR MODERATION (PENDING)' };
     } catch (e) {
-        console.error('PUBLISH LORE FAILED:', e?.message || e);
-        return { ok: false, message: e?.message || 'PUBLISH FAILED' };
+        console.error('PUBLISH LORE FAILED:', getErrorMessage(e));
+        return { ok: false, message: getErrorMessage(e, 'PUBLISH FAILED') };
     }
 }
 
 // --- АДМИН: очередь апрува + миграция ---
 
+async function dbFetchModerationRows() {
+    const [pendDossiers, pendLore, pendUsers] = await Promise.all([
+        authClient.collection('dossiers').getFullList({ filter: 'mod_status = "pending"', expand: 'author', sort: '-created' }),
+        authClient.collection('lore_docs').getFullList({ filter: 'mod_status = "pending"', expand: 'author', sort: '-created' }),
+        authClient.collection('users').getFullList({ filter: 'role = "pending"', sort: '-created' }).catch(() => [])
+    ]);
+
+    const dossierAuthors = new Set(pendDossiers.map(r => r.author).filter(Boolean));
+    const standaloneUsers = pendUsers.filter(u => !dossierAuthors.has(u.id));
+
+    return [
+        ...pendDossiers.map(r => ({
+            table: 'dossiers',
+            id: r.id,
+            code: r.code,
+            title: r.name,
+            author: r.expand?.author?.callsign || 'unknown',
+            authorId: r.author || '',
+            isPendingUser: r.expand?.author?.role === 'pending',
+            note: r.note || '',
+            raw: r
+        })),
+        ...pendLore.map(r => ({
+            table: 'lore_docs',
+            id: r.id,
+            code: r.doc_id,
+            title: r.title,
+            author: r.expand?.author?.callsign || 'unknown',
+            authorId: r.author || '',
+            isPendingUser: false,
+            note: r.note || '',
+            raw: r
+        })),
+        ...standaloneUsers.map(u => {
+            const label = (u.callsign || u.username || '?').toUpperCase();
+            return {
+                table: 'users',
+                id: u.id,
+                code: 'ACCOUNT ONLY',
+                title: label,
+                author: label,
+                authorId: u.id,
+                isPendingUser: true,
+                note: 'Registered without submitting a dossier yet',
+                raw: u
+            };
+        })
+    ];
+}
+
+function dbRenderQueuePreview(row) {
+    if (row.table === 'users') {
+        return `
+            <div class="text-[10px] text-gray-400 font-mono-custom space-y-1">
+                <div>CALLSIGN: <span class="text-gray-200">${escapeHtml(row.title)}</span></div>
+                <div>REGISTERED: <span class="text-gray-200">${escapeHtml(formatIsoDate(row.raw.created, true))}</span></div>
+                <div class="text-amber-400">Approving grants BASE role. Rejecting downgrades to GUEST.</div>
+            </div>`;
+    }
+    if (row.table === 'dossiers') {
+        const d = dbMapDossier(row.raw);
+        const reportsHtml = d.reports.map(rep => `
+            <div class="mt-2 pt-2 border-t border-gray-800">
+                <div class="text-[10px] theme-text font-mono-custom mb-1">>> ${escapeHtml(rep.title)}</div>
+                ${rep.audio ? `<audio controls src="${escapeHtml(rep.audio)}" class="w-full h-8 mb-2"></audio>` : ''}
+                <div class="whitespace-pre-line text-gray-300 text-xs leading-relaxed">${renderParsedText(rep.content)}</div>
+            </div>`).join('');
+        return `
+            ${row.isPendingUser ? '<div class="text-[10px] text-amber-400 font-mono-custom mb-2">>> UNIFIED APPROVAL: Approving promotes applicant to BASE and publishes this dossier.</div>' : ''}
+            <div class="flex gap-3 items-start mb-2">
+                ${d.photo ? `<img src="${escapeHtml(d.photo)}" alt="" class="w-16 h-16 object-cover border theme-border shrink-0">` : ''}
+                <div class="text-[10px] text-gray-400 space-y-0.5 font-mono-custom">
+                    <div>AGE: <span class="text-gray-200">${escapeHtml(d.age)}</span> // DISTRICT: <span class="text-gray-200">${escapeHtml(d.district)}</span></div>
+                    <div>AFFILIATION: <span class="text-gray-200">${escapeHtml(d.affiliation)}</span> // GRADE: <span class="text-gray-200">${escapeHtml(d.grade)}</span></div>
+                    <div>STATUS: <span class="text-gray-200">${escapeHtml(d.status)}</span>${d.rank ? ` // RANK: <span class="text-gray-200">${escapeHtml(d.rank)}</span>` : ''}</div>
+                    <div>TAGS: <span class="text-gray-300">${escapeHtml((d.tags || []).join(', '))}</span></div>
+                </div>
+            </div>
+            ${reportsHtml}`;
+    }
+    const content = dbResolveInlineImages(row.raw, row.raw.content || '');
+    return `
+        <div class="text-[10px] text-gray-400 font-mono-custom mb-2">CATEGORY: <span class="text-gray-200">${escapeHtml(row.raw.category || 'lore')}</span></div>
+        <div class="whitespace-pre-line text-gray-300 text-xs leading-relaxed">${renderParsedText(content)}</div>`;
+}
+
+function dbRenderQueueRow(row, idx) {
+    const borderCls = row.isPendingUser ? 'border-amber-600/60' : 'theme-border';
+    const typeCls = row.isPendingUser ? 'text-amber-400' : 'theme-text';
+    const approveLabel = row.isPendingUser ? '[ APPROVE → BASE ]' : '[ APPROVE ]';
+
+    return `
+        <div class="border ${borderCls} p-2.5 bg-black/50 space-y-2">
+            <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <div class="text-[10px] ${typeCls} font-mono-custom">
+                        ${row.isPendingUser ? 'APPLICATION // ' : ''}${row.table.toUpperCase()} // ${escapeHtml(row.code)}
+                    </div>
+                    <div class="text-xs text-gray-200 font-bold truncate">${escapeHtml(row.title)}</div>
+                    <div class="text-[10px] text-gray-500">BY: ${escapeHtml(row.author)}${row.note ? ' — ' + escapeHtml(row.note) : ''}</div>
+                </div>
+                <div class="flex gap-1.5 shrink-0">
+                    <button type="button" class="admin-preview-toggle px-2 py-1 text-[10px] border theme-border theme-text hover:theme-bg-faint" data-idx="${idx}">[ PREVIEW ]</button>
+                    <button class="admin-approve px-2 py-1 text-[10px] border border-emerald-500/60 text-emerald-400 hover:bg-emerald-500/20" data-table="${row.table}" data-id="${row.id}" data-status="approved" data-author-id="${escapeHtml(row.authorId)}" data-pending-user="${row.isPendingUser ? '1' : '0'}">${approveLabel}</button>
+                    <button class="admin-reject px-2 py-1 text-[10px] border border-red-500/60 text-red-400 hover:bg-red-500/20" data-table="${row.table}" data-id="${row.id}" data-status="rejected" data-author-id="${escapeHtml(row.authorId)}" data-pending-user="${row.isPendingUser ? '1' : '0'}">[ REJECT ]</button>
+                </div>
+            </div>
+            <div id="admin-preview-${idx}" class="hidden border-t theme-border pt-2">${dbRenderQueuePreview(row)}</div>
+        </div>`;
+}
+
 async function dbAdminQueue() {
-    const container = document.getElementById('admin-queue-list');
+    const container = byId('admin-queue-list');
     if (!container) return;
     if (!authClient || !authProfile || authProfile.role !== 'admin') {
         container.innerHTML = '<div class="text-gray-600 text-[10px]">>> ADMIN ACCESS REQUIRED.</div>';
@@ -265,125 +386,23 @@ async function dbAdminQueue() {
     }
 
     try {
-        const [pendDossiers, pendLore, pendUsers] = await Promise.all([
-            authClient.collection('dossiers').getFullList({ filter: 'mod_status = "pending"', expand: 'author', sort: '-created' }),
-            authClient.collection('lore_docs').getFullList({ filter: 'mod_status = "pending"', expand: 'author', sort: '-created' }),
-            authClient.collection('users').getFullList({ filter: 'role = "pending"', sort: '-created' }).catch(() => [])
-        ]);
-
-        const dossierAuthors = new Set(pendDossiers.map(r => r.author).filter(Boolean));
-        const standaloneUsers = pendUsers.filter(u => !dossierAuthors.has(u.id));
-
-        const rows = [
-            ...pendDossiers.map(r => {
-                const isPendingUser = r.expand?.author?.role === 'pending';
-                return {
-                    table: 'dossiers',
-                    id: r.id,
-                    code: r.code,
-                    title: r.name,
-                    author: r.expand?.author?.callsign || 'unknown',
-                    authorId: r.author || '',
-                    isPendingUser,
-                    note: r.note || '',
-                    raw: r
-                };
-            }),
-            ...pendLore.map(r => ({
-                table: 'lore_docs',
-                id: r.id,
-                code: r.doc_id,
-                title: r.title,
-                author: r.expand?.author?.callsign || 'unknown',
-                authorId: r.author || '',
-                isPendingUser: false,
-                note: r.note || '',
-                raw: r
-            })),
-            ...standaloneUsers.map(u => ({
-                table: 'users',
-                id: u.id,
-                code: 'ACCOUNT ONLY',
-                title: (u.callsign || u.username || '?').toUpperCase(),
-                author: (u.callsign || u.username || '?').toUpperCase(),
-                authorId: u.id,
-                isPendingUser: true,
-                note: 'Registered without submitting a dossier yet',
-                raw: u
-            }))
-        ];
-
+        const rows = await dbFetchModerationRows();
         if (!rows.length) {
             container.innerHTML = '<div class="text-gray-600 text-[10px]">>> QUEUE EMPTY.</div>';
             return;
         }
 
-        const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-        const renderPreview = (row) => {
-            if (row.table === 'users') {
-                return `
-                    <div class="text-[10px] text-gray-400 font-mono-custom space-y-1">
-                        <div>CALLSIGN: <span class="text-gray-200">${esc(row.title)}</span></div>
-                        <div>REGISTERED: <span class="text-gray-200">${esc(row.raw.created ? row.raw.created.slice(0, 16).replace('T', ' ') : '—')}</span></div>
-                        <div class="text-amber-400">Approving grants BASE role. Rejecting downgrades to GUEST.</div>
-                    </div>`;
-            }
-            if (row.table === 'dossiers') {
-                const d = dbMapDossier(row.raw);
-                const reportsHtml = d.reports.map(rep => `
-                    <div class="mt-2 pt-2 border-t border-gray-800">
-                        <div class="text-[10px] theme-text font-mono-custom mb-1">>> ${esc(rep.title)}</div>
-                        ${rep.audio ? `<audio controls src="${esc(rep.audio)}" class="w-full h-8 mb-2"></audio>` : ''}
-                        <div class="whitespace-pre-line text-gray-300 text-xs leading-relaxed">${typeof parseLogText === 'function' ? parseLogText(rep.content) : esc(rep.content)}</div>
-                    </div>`).join('');
-                return `
-                    ${row.isPendingUser ? '<div class="text-[10px] text-amber-400 font-mono-custom mb-2">>> UNIFIED APPROVAL: Approving promotes applicant to BASE and publishes this dossier.</div>' : ''}
-                    <div class="flex gap-3 items-start mb-2">
-                        ${d.photo ? `<img src="${esc(d.photo)}" alt="" class="w-16 h-16 object-cover border theme-border shrink-0">` : ''}
-                        <div class="text-[10px] text-gray-400 space-y-0.5 font-mono-custom">
-                            <div>AGE: <span class="text-gray-200">${esc(d.age)}</span> // DISTRICT: <span class="text-gray-200">${esc(d.district)}</span></div>
-                            <div>AFFILIATION: <span class="text-gray-200">${esc(d.affiliation)}</span> // GRADE: <span class="text-gray-200">${esc(d.grade)}</span></div>
-                            <div>STATUS: <span class="text-gray-200">${esc(d.status)}</span>${d.rank ? ` // RANK: <span class="text-gray-200">${esc(d.rank)}</span>` : ''}</div>
-                            <div>TAGS: <span class="text-gray-300">${esc((d.tags || []).join(', '))}</span></div>
-                        </div>
-                    </div>
-                    ${reportsHtml}`;
-            }
-            const content = dbResolveInlineImages(row.raw, row.raw.content || '');
-            return `
-                <div class="text-[10px] text-gray-400 font-mono-custom mb-2">CATEGORY: <span class="text-gray-200">${esc(row.raw.category || 'lore')}</span></div>
-                <div class="whitespace-pre-line text-gray-300 text-xs leading-relaxed">${typeof parseLogText === 'function' ? parseLogText(content) : esc(content)}</div>`;
-        };
-
-        container.innerHTML = rows.map((r, idx) => `
-            <div class="border ${r.isPendingUser ? 'border-amber-600/60' : 'theme-border'} p-2.5 bg-black/50 space-y-2">
-                <div class="flex items-center justify-between gap-3">
-                    <div class="min-w-0">
-                        <div class="text-[10px] ${r.isPendingUser ? 'text-amber-400' : 'theme-text'} font-mono-custom">
-                            ${r.isPendingUser ? 'APPLICATION // ' : ''}${r.table.toUpperCase()} // ${esc(r.code)}
-                        </div>
-                        <div class="text-xs text-gray-200 font-bold truncate">${esc(r.title)}</div>
-                        <div class="text-[10px] text-gray-500">BY: ${esc(r.author)}${r.note ? ' — ' + esc(r.note) : ''}</div>
-                    </div>
-                    <div class="flex gap-1.5 shrink-0">
-                        <button type="button" class="admin-preview-toggle px-2 py-1 text-[10px] border theme-border theme-text hover:theme-bg-faint" data-idx="${idx}">[ PREVIEW ]</button>
-                        <button class="admin-approve px-2 py-1 text-[10px] border border-emerald-500/60 text-emerald-400 hover:bg-emerald-500/20" data-table="${r.table}" data-id="${r.id}" data-status="approved" data-author-id="${esc(r.authorId)}" data-pending-user="${r.isPendingUser ? '1' : '0'}">${r.isPendingUser ? '[ APPROVE → BASE ]' : '[ APPROVE ]'}</button>
-                        <button class="admin-reject px-2 py-1 text-[10px] border border-red-500/60 text-red-400 hover:bg-red-500/20" data-table="${r.table}" data-id="${r.id}" data-status="rejected" data-author-id="${esc(r.authorId)}" data-pending-user="${r.isPendingUser ? '1' : '0'}">[ REJECT ]</button>
-                    </div>
-                </div>
-                <div id="admin-preview-${idx}" class="hidden border-t theme-border pt-2">${renderPreview(r)}</div>
-            </div>`).join('');
-
+        container.innerHTML = rows.map((r, idx) => dbRenderQueueRow(r, idx)).join('');
         container.querySelectorAll('.admin-preview-toggle').forEach(btn => {
             btn.addEventListener('click', () => {
-                const box = document.getElementById('admin-preview-' + btn.dataset.idx);
+                const box = byId('admin-preview-' + btn.dataset.idx);
                 if (!box) return;
-                const open = box.classList.toggle('hidden');
-                btn.innerText = open ? '[ PREVIEW ]' : '[ HIDE ]';
+                const hidden = box.classList.toggle('hidden');
+                btn.innerText = hidden ? '[ PREVIEW ]' : '[ HIDE ]';
             });
         });
     } catch (e) {
-        console.error('ADMIN QUEUE FAILED:', e?.message || e);
+        console.error('ADMIN QUEUE FAILED:', getErrorMessage(e));
         container.innerHTML = '<div class="text-red-400 text-[10px]">>> QUEUE LOAD FAILED.</div>';
     }
 }
@@ -402,7 +421,7 @@ async function dbSetStatus(table, id, status, authorId = '', isPendingUser = fal
         }
         return true;
     } catch (e) {
-        console.error('SET STATUS FAILED:', e?.message || e);
+        console.error('SET STATUS FAILED:', getErrorMessage(e));
         return false;
     }
 }
@@ -411,7 +430,8 @@ async function dbMigrateStatic() {
     if (!authClient || !authProfile || authProfile.role !== 'admin') {
         return { ok: false, message: 'ADMIN ONLY' };
     }
-    let dCount = 0, lCount = 0;
+    let dCount = 0;
+    let lCount = 0;
     try {
         const existingD = await authClient.collection('dossiers').getFullList({ fields: 'code' });
         const dCodes = new Set(existingD.map(r => r.code));
@@ -458,19 +478,19 @@ async function dbMigrateStatic() {
         }
         return { ok: true, message: `MIGRATED ${dCount} DOSSIERS, ${lCount} LORE` };
     } catch (e) {
-        console.error('MIGRATION FAILED:', e?.message || e);
-        return { ok: false, message: e?.message || 'MIGRATION ERROR' };
+        console.error('MIGRATION FAILED:', getErrorMessage(e));
+        return { ok: false, message: getErrorMessage(e, 'MIGRATION ERROR') };
     }
 }
 
 // Биндинг админ-очереди (вызывается один раз из main.js)
 function dbBindAdmin() {
-    const queue = document.getElementById('admin-queue-list');
+    const queue = byId('admin-queue-list');
     if (queue) {
         queue.addEventListener('click', async e => {
             const btn = e.target.closest('.admin-approve, .admin-reject');
             if (!btn) return;
-            playSound(sfx.click);
+            safePlaySound('click');
             btn.disabled = true;
             const authorId = btn.dataset.authorId || '';
             const isPendingUser = btn.dataset.pendingUser === '1';
@@ -479,26 +499,24 @@ function dbBindAdmin() {
                 const extra = (btn.dataset.table === 'dossiers' && isPendingUser && btn.dataset.status === 'approved')
                     ? ' (+ USER → BASE)'
                     : '';
-                addSystemLog(`${btn.dataset.table} ${btn.dataset.id} → ${btn.dataset.status.toUpperCase()}${extra}`);
+                safeLog(`${btn.dataset.table} ${btn.dataset.id} → ${btn.dataset.status.toUpperCase()}${extra}`);
                 if (typeof authRefreshAdminRegistry === 'function') authRefreshAdminRegistry();
-                if (btn.dataset.status === 'approved' && typeof dbLoadContent === 'function') {
-                    await dbLoadContent();
-                    if (typeof populateDistricts === 'function') populateDistricts();
-                    if (typeof renderCards === 'function') renderCards();
-                }
+                if (btn.dataset.status === 'approved') await dbReloadContentAndUI();
             }
             dbAdminQueue();
         });
     }
-    const migrateBtn = document.getElementById('btn-admin-migrate');
-    if (migrateBtn) migrateBtn.addEventListener('click', async () => {
-        playSound(sfx.click);
-        migrateBtn.disabled = true;
-        migrateBtn.innerText = '[ MIGRATING... ]';
-        const res = await dbMigrateStatic();
-        migrateBtn.innerText = '[' + (res.ok ? 'DONE: ' + res.message : 'FAILED: ' + res.message) + ']';
-        addSystemLog('MIGRATION: ' + res.message, !res.ok);
-    });
+    const migrateBtn = byId('btn-admin-migrate');
+    if (migrateBtn) {
+        migrateBtn.addEventListener('click', async () => {
+            safePlaySound('click');
+            migrateBtn.disabled = true;
+            migrateBtn.innerText = '[ MIGRATING... ]';
+            const res = await dbMigrateStatic();
+            migrateBtn.innerText = '[' + (res.ok ? 'DONE: ' + res.message : 'FAILED: ' + res.message) + ']';
+            safeLog('MIGRATION: ' + res.message, !res.ok);
+        });
+    }
 }
 
 // --- CLOCK IN/OUT + CAREER LADDER ---
@@ -518,38 +536,40 @@ function dbRankFromDays(days) {
     return 'RECRUIT';
 }
 
+function dbComputeShiftStats(events) {
+    const daySet = new Set();
+    let hoursMs = 0;
+    let openStart = null;
+
+    (events || []).forEach(ev => {
+        if (ev.created) daySet.add(ev.created.slice(0, 10));
+        const t = new Date(ev.created).getTime();
+        if (ev.type === 'in') {
+            openStart = t;
+        } else if (ev.type === 'out' && openStart !== null) {
+            hoursMs += (t - openStart);
+            openStart = null;
+        }
+    });
+
+    if (openStart !== null) hoursMs += Date.now() - openStart;
+    const days = daySet.size;
+    const hours = Math.floor(hoursMs / 3600000);
+    return { days, hours, rank: dbRankFromDays(days) };
+}
+
 async function dbClockStatus(retry = true) {
     if (!authClient || !authProfile) return null;
     try {
-        const lastRes = await authClient.collection('clock_events').getList(1, 1, {
-            filter: `user = "${authProfile.id}"`,
-            sort: '-created'
-        });
         const all = await authClient.collection('clock_events').getFullList({
             filter: `user = "${authProfile.id}"`,
             sort: 'created'
         });
-
-        const days = new Set((all || []).map(r => r.created.slice(0, 10))).size;
-
-        // Часы: сумма пар in->out + текущая незакрытая сессия
-        let hoursMs = 0, openStart = null;
-        (all || []).forEach(ev => {
-            const t = new Date(ev.created).getTime();
-            if (ev.type === 'in') openStart = t;
-            else if (ev.type === 'out' && openStart !== null) {
-                hoursMs += (t - openStart);
-                openStart = null;
-            }
-        });
-        if (openStart !== null) hoursMs += Date.now() - openStart;
-        const hours = Math.floor(hoursMs / 3600000);
-
-        const lastItem = lastRes.items && lastRes.items[0];
-        const state = lastItem ? lastItem.type : 'out';
-        return { state, days, hours, rank: dbRankFromDays(days) };
+        const stats = dbComputeShiftStats(all);
+        const lastItem = all.length ? all[all.length - 1] : null;
+        return { state: lastItem ? lastItem.type : 'out', ...stats };
     } catch (e) {
-        console.error('CLOCK STATUS FAILED:', e?.message || e);
+        console.error('CLOCK STATUS FAILED:', getErrorMessage(e));
         if (retry) {
             await new Promise(r => setTimeout(r, 800));
             return dbClockStatus(false);
@@ -568,7 +588,7 @@ async function dbClockToggle() {
             type
         });
     } catch (e) {
-        console.error('CLOCK FAILED:', e?.message || e);
+        console.error('CLOCK FAILED:', getErrorMessage(e));
         return null;
     }
     return dbClockStatus();
@@ -579,35 +599,21 @@ async function dbMemberRanks() {
     if (!authClient) return {};
     let data = [];
     try {
-        data = await authClient.collection('clock_events').getFullList({
-            sort: 'created'
-        });
+        data = await authClient.collection('clock_events').getFullList({ sort: 'created' });
     } catch (e) {
-        console.error('MEMBER RANKS FAILED:', e?.message || e);
+        console.error('MEMBER RANKS FAILED:', getErrorMessage(e));
         return {};
     }
 
-    const daysByUser = {}, hoursByUser = {};
-    const openByUser = {};
+    const eventsByUser = {};
     (data || []).forEach(r => {
-        const uid = r.user;
-        const t = new Date(r.created).getTime();
-        const day = r.created.slice(0, 10);
-        (daysByUser[uid] = daysByUser[uid] || new Set()).add(day);
-        if (r.type === 'in') openByUser[uid] = t;
-        else if (r.type === 'out' && openByUser[uid] !== undefined) {
-            hoursByUser[uid] = (hoursByUser[uid] || 0) + (t - openByUser[uid]);
-            delete openByUser[uid];
-        }
+        if (!r.user) return;
+        (eventsByUser[r.user] = eventsByUser[r.user] || []).push(r);
     });
-    Object.keys(openByUser).forEach(uid => {
-        hoursByUser[uid] = (hoursByUser[uid] || 0) + (Date.now() - openByUser[uid]);
-    });
+
     const out = {};
-    Object.keys(daysByUser).forEach(uid => {
-        const days = daysByUser[uid].size;
-        const hours = Math.floor((hoursByUser[uid] || 0) / 3600000);
-        out[uid] = { days, hours, rank: dbRankFromDays(days) };
+    Object.keys(eventsByUser).forEach(uid => {
+        out[uid] = dbComputeShiftStats(eventsByUser[uid]);
     });
     return out;
 }
@@ -635,7 +641,7 @@ async function dbActiveShiftMembers() {
         });
         return active;
     } catch (e) {
-        console.error('ACTIVE SHIFT LOAD FAILED:', e?.message || e);
+        console.error('ACTIVE SHIFT LOAD FAILED:', getErrorMessage(e));
         return [];
     }
 }

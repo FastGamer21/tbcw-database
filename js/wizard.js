@@ -1,14 +1,7 @@
 // --- TBCW HR WIZARD: пошаговая регистрация оперативника ---
 
 function getMoscowTime() {
-    const d = new Date();
-    const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
-    const nd = new Date(utc + (3600000 * 3));
-    const mm = String(nd.getMonth() + 1).padStart(2, '0');
-    const dd = String(nd.getDate()).padStart(2, '0');
-    const hh = String(nd.getHours()).padStart(2, '0');
-    const mins = String(nd.getMinutes()).padStart(2, '0');
-    return `${nd.getFullYear()}.${mm}.${dd} ${hh}:${mins}`;
+    return formatMoscowDateTime();
 }
 
 const WIZ_DRAFT_KEY = 'tbcw_wizard_draft';
@@ -24,19 +17,17 @@ let wizAudio = {};         // idx отчета -> { ext, blob }
 let wizImages = [];        // [{ name, blob }] — файлы картинок для media_files
 let wizImageSeq = 0;
 let wizDraftRestored = false;
-let wizKind = 'personal'; // personal | lore | archive
+let wizKind = 'personal';  // personal | lore | archive
 let wizDraftAudioLost = false;
 let wizSubmitted = false;
-let wizEncryptionTimeout = null;
 let wizProgressInterval = null;
 
 function wizEsc(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    return escapeHtml(s);
 }
 
 function wizVal(id) {
-    const el = document.getElementById(id);
-    return el ? el.value.trim() : '';
+    return getVal(id);
 }
 
 // --- СБОР ДАННЫХ ---
@@ -79,26 +70,26 @@ function wizCollect() {
 function wizRenderDossier(target) {
     if (!target) return;
     const d = wizCollect();
-    const conf = (typeof status_config !== 'undefined' && status_config[d.status]) ? status_config[d.status] : { bg: 'bg-gray-900', text: 'text-gray-500', border: 'border-gray-800' };
-    const tagsHtml = d.tags.map(t => `<span class="px-2 py-1 theme-bg-heavy border theme-border text-[9px] theme-text font-mono-custom uppercase">${wizEsc(t)}</span>`).join('');
+    const conf = getStatusConfig(d.status);
+    const tagsHtml = d.tags.map(t => `<span class="px-2 py-1 theme-bg-heavy border theme-border text-[9px] theme-text font-mono-custom uppercase">${escapeHtml(t)}</span>`).join('');
     const reportsHtml = d.reports.map(r => `
         <div class="mb-6">
-            <h3 class="text-[10px] font-mono-custom theme-text mb-3 border-b theme-border pb-1 uppercase tracking-wider">>> ${wizEsc(r.title)}</h3>
-            <div class="whitespace-pre-line text-gray-300 text-sm pl-2 border-l theme-border leading-relaxed">${typeof parseLogText === 'function' ? parseLogText(r.content) : wizEsc(r.content)}</div>
+            <h3 class="text-[10px] font-mono-custom theme-text mb-3 border-b theme-border pb-1 uppercase tracking-wider">>> ${escapeHtml(r.title)}</h3>
+            <div class="whitespace-pre-line text-gray-300 text-sm pl-2 border-l theme-border leading-relaxed">${renderParsedText(r.content)}</div>
         </div>`).join('');
     const rankHtml = d.rank ? `
-            <div class="text-gray-600">Rank: <span class="text-gray-300 ml-1">${wizEsc(d.rank)}</span></div>` : '';
+            <div class="text-gray-600">Rank: <span class="text-gray-300 ml-1">${escapeHtml(d.rank)}</span></div>` : '';
 
     target.innerHTML = `
         <div class="border-b theme-border pb-3 mb-4">
-            <div class="text-[10px] theme-text mb-1">REGISTRY_ID: ${wizEsc(d.id)}</div>
-            <h2 class="text-2xl font-bold text-gray-100 uppercase tracking-tight">${wizEsc(d.name)}</h2>
+            <div class="text-[10px] theme-text mb-1">REGISTRY_ID: ${escapeHtml(d.id)}</div>
+            <h2 class="text-2xl font-bold text-gray-100 uppercase tracking-tight">${escapeHtml(d.name)}</h2>
         </div>
         <div class="grid grid-cols-2 gap-3 mb-4 text-xs font-mono-custom">
             <div class="text-gray-600">Age: <span class="text-gray-300 ml-1">${d.age}</span></div>
-            <div class="text-gray-600">District: <span class="text-gray-300 ml-1">${wizEsc(d.district)}</span></div>
-            <div class="text-gray-600 col-span-2">Affiliation: <span class="text-gray-300 ml-1">${wizEsc(d.affiliation)}</span></div>
-            <div class="text-gray-600">Grade: <span class="text-gray-300 ml-1">${wizEsc(d.grade)}</span></div>
+            <div class="text-gray-600">District: <span class="text-gray-300 ml-1">${escapeHtml(d.district)}</span></div>
+            <div class="text-gray-600 col-span-2">Affiliation: <span class="text-gray-300 ml-1">${escapeHtml(d.affiliation)}</span></div>
+            <div class="text-gray-600">Grade: <span class="text-gray-300 ml-1">${escapeHtml(d.grade)}</span></div>
             ${rankHtml}
         </div>
         <div class="mb-4">
@@ -107,7 +98,7 @@ function wizRenderDossier(target) {
         </div>
         <div class="mb-6 pt-3 border-t theme-border">
             <div class="text-gray-600 text-[10px] mb-2">STATUS:</div>
-            <div class="inline-block w-full text-center py-2 text-[11px] border uppercase tracking-widest font-mono-custom font-bold ${conf.bg} ${conf.text} ${conf.border}">${wizEsc(d.status)}</div>
+            <div class="inline-block w-full text-center py-2 text-[11px] border uppercase tracking-widest font-mono-custom font-bold ${conf.bg} ${conf.text} ${conf.border}">${escapeHtml(d.status)}</div>
         </div>
         <div>${reportsHtml}</div>`;
 }
@@ -128,22 +119,29 @@ function wizGoStep(n) {
         if (s === n) t.classList.add('wiz-active');
         else if (s < n) t.classList.add('wiz-done');
     });
-    document.getElementById('wiz-step-label').innerText = `STEP ${n + 1} / 5`;
-    document.getElementById('wiz-back').style.visibility = n === 0 ? 'hidden' : 'visible';
-    document.getElementById('wiz-next').style.visibility = n === 4 ? 'hidden' : 'visible';
+    setText('wiz-step-label', `STEP ${n + 1} / 5`);
+    const backBtn = byId('wiz-back');
+    const nextBtn = byId('wiz-next');
+    if (backBtn) backBtn.style.visibility = n === 0 ? 'hidden' : 'visible';
+    if (nextBtn) nextBtn.style.visibility = n === 4 ? 'hidden' : 'visible';
 
-    if (n === 3) wizRenderDossier(document.getElementById('wiz-review'));
+    if (n === 3) wizRenderDossier(byId('wiz-review'));
     if (n === 4) wizRenderValidation();
-    playSound(sfx.click);
+    safePlaySound('click');
 }
 
 function wizNext() {
     if (wizStep === 0) {
         const id = wizVal('wiz-id');
-        if (!/^TBCW-\d{3}$/.test(id)) { wizIdCheck(id); playSound(sfx.scannerUse); return; }
+        if (!/^TBCW-\d{3}$/.test(id)) {
+            wizIdCheck(id);
+            safePlaySound('scannerUse');
+            return;
+        }
         if (!wizVal('wiz-name')) {
-            document.getElementById('wiz-id-check').innerHTML = '<span class="text-red-500">> FULL NAME IS REQUIRED.</span>';
-            playSound(sfx.scannerUse);
+            const checkEl = byId('wiz-id-check');
+            if (checkEl) checkEl.innerHTML = '<span class="text-red-500">> FULL NAME IS REQUIRED.</span>';
+            safePlaySound('scannerUse');
             return;
         }
     }
@@ -151,7 +149,7 @@ function wizNext() {
 }
 
 function renderWizKindButtons() {
-    const row = document.getElementById('wiz-kind-buttons');
+    const row = byId('wiz-kind-buttons');
     if (!row) return;
     const role = (authProfile && authProfile.role) || 'base';
     const all = [
@@ -162,6 +160,12 @@ function renderWizKindButtons() {
     const visible = (role === 'extended' || role === 'admin') ? all : [all[0]];
     if (role !== 'extended' && role !== 'admin') wizKind = 'personal';
     row.innerHTML = '';
+
+    const updateCatVisibility = () => {
+        const cat = byId('wiz-arch-cat-row');
+        if (cat) cat.classList.toggle('hidden', wizKind !== 'archive');
+    };
+
     visible.forEach(([k, label]) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -170,7 +174,7 @@ function renderWizKindButtons() {
         b.className = 'text-[9px] font-bold tracking-widest border px-3 py-2 ui-element transition-colors ' +
             (k === wizKind ? 'theme-text theme-border theme-bg-heavy' : 'text-gray-500 border-gray-800 hover:text-white');
         b.addEventListener('click', () => {
-            playSound(sfx.click);
+            safePlaySound('click');
             wizKind = k;
             [...row.children].forEach(x => {
                 const on = x.dataset.kind === k;
@@ -179,13 +183,11 @@ function renderWizKindButtons() {
                 x.classList.toggle('theme-bg-heavy', on);
                 x.classList.toggle('text-gray-500', !on);
             });
-            const cat = document.getElementById('wiz-arch-cat-row');
-            if (cat) cat.classList.toggle('hidden', k !== 'archive');
+            updateCatVisibility();
         });
         row.appendChild(b);
     });
-    const cat = document.getElementById('wiz-arch-cat-row');
-    if (cat) cat.classList.toggle('hidden', wizKind !== 'archive');
+    updateCatVisibility();
 }
 
 function wizIdTaken(id) {
@@ -193,7 +195,8 @@ function wizIdTaken(id) {
 }
 
 function wizIdCheck(id) {
-    const el = document.getElementById('wiz-id-check');
+    const el = byId('wiz-id-check');
+    if (!el) return;
     if (!id) { el.innerHTML = '&nbsp;'; return; }
     if (!/^TBCW-\d{3}$/.test(id)) {
         el.innerHTML = '<span class="text-red-500">> FORMAT: TBCW-000</span>';
@@ -207,7 +210,8 @@ function wizIdCheck(id) {
 // --- ВАЛИДАЦИЯ ---
 
 function wizValidate(d) {
-    const blockers = [], warnings = [];
+    const blockers = [];
+    const warnings = [];
     if (!/^TBCW-\d{3}$/.test(d.id)) blockers.push('REGISTRY ID is empty or malformed (TBCW-000).');
     else if (wizIdTaken(d.id)) blockers.push('REGISTRY ID already exists in the database.');
     if (d.name === 'UNKNOWN OPERATIVE') blockers.push('FULL NAME is empty.');
@@ -218,36 +222,71 @@ function wizValidate(d) {
 
 function wizRenderValidation(d) {
     const v = wizValidate(d || wizCollect());
-    const el = document.getElementById('wiz-validation');
+    const el = byId('wiz-validation');
     const b = v.blockers.map(x => `<div class="text-red-500">✕ ${x}</div>`).join('');
     const w = v.warnings.map(x => `<div class="text-amber-500">! ${x}</div>`).join('');
-    el.innerHTML = (b + w) || '<div class="theme-text">✓ ALL CHECKS PASSED. READY TO BUILD.</div>';
-    document.getElementById('wiz-build').style.display = (v.blockers.length || wizSubmitted) ? 'none' : '';
+    if (el) el.innerHTML = (b + w) || '<div class="theme-text">✓ ALL CHECKS PASSED. READY TO BUILD.</div>';
+    setVisible('wiz-build', !v.blockers.length && !wizSubmitted);
     return v;
 }
 
-// --- ОТЧЕТЫ ---
-
-// --- ПРЕВЬЮ-КОЛОНКА / ИНИЦ ---
+// --- ПРЕВЬЮ-КОЛОНКА / ОТКРЫТИЕ ---
 
 function wizRenderPreview() {
-    wizRenderDossier(document.getElementById('wiz-preview'));
+    wizRenderDossier(byId('wiz-preview'));
+}
+
+async function wizLoadPersonalDossier(role) {
+    wizEditingPbId = null;
+    if ((role !== 'base' && role !== 'pending') || typeof dbGetMyPersonalDossier !== 'function') return;
+
+    const myDoc = await dbGetMyPersonalDossier();
+    if (!myDoc) return;
+
+    wizEditingPbId = myDoc.id;
+    setVal('wiz-id', myDoc.code);
+    setVal('wiz-name', myDoc.name);
+    setVal('wiz-age', myDoc.age || '');
+    setVal('wiz-district', myDoc.district);
+    setVal('wiz-aff', myDoc.affiliation);
+    setVal('wiz-grade', myDoc.grade);
+    setVal('wiz-status', myDoc.op_status);
+    setVal('wiz-rank', myDoc.rank);
+    setVal('wiz-tags', Array.isArray(myDoc.tags) ? myDoc.tags.join(', ') : '');
+    setVal('wiz-photo-url', myDoc.photo_url);
+
+    const repBox = byId('wiz-reports');
+    if (repBox && Array.isArray(myDoc.reports) && myDoc.reports.length) {
+        repBox.innerHTML = '';
+        myDoc.reports.forEach(r => wizAddReport({ title: r.title, audioUrl: r.audio, content: r.content }));
+    }
+    safeLog(`Loaded personal dossier ${myDoc.code} for editing.`);
+}
+
+function wizEnsureInitialId(role) {
+    const idEl = byId('wiz-id');
+    if (!idEl || idEl.value.trim()) return;
+    if (role === 'pending') {
+        idEl.value = typeof dbRandomDossierCode === 'function'
+            ? dbRandomDossierCode()
+            : 'TBCW-' + String(Math.floor(100 + Math.random() * 900));
+    } else if (typeof dbNextFreeDossierCode === 'function') {
+        idEl.value = dbNextFreeDossierCode(wizDbCodes.map(c => c.code));
+    }
 }
 
 async function wizOpen(opts = {}) {
-    const submit_modal = document.getElementById('submit-modal');
-    const submit_box = document.getElementById('submit-box');
-    if (!submit_modal) return;
+    const submitModal = byId('submit-modal');
+    if (!submitModal) return;
 
-    playSound(sfx.click);
-    addSystemLog(opts.forApplication ? 'Opening Operative Application Terminal' : 'Opening HR Registration Terminal');
-    submit_modal.classList.remove('hidden');
+    safePlaySound('click');
+    safeLog(opts.forApplication ? 'Opening Operative Application Terminal' : 'Opening HR Registration Terminal');
+    submitModal.classList.remove('hidden');
 
     wizSubmitted = false;
-    const resBox = document.getElementById('wiz-results');
+    const resBox = byId('wiz-results');
     if (resBox) resBox.classList.add('hidden');
-    const buildBtn = document.getElementById('wiz-build');
-    if (buildBtn) buildBtn.style.display = '';
+    setVisible('wiz-build', true);
 
     renderWizKindButtons();
 
@@ -258,75 +297,87 @@ async function wizOpen(opts = {}) {
     if (!document.querySelectorAll('#wiz-reports .wiz-report').length) wizAddReport();
 
     const role = (authProfile && authProfile.role) || 'base';
-    if (role !== 'pending' && typeof dbFetchDossierCodes === 'function') {
-        wizDbCodes = await dbFetchDossierCodes();
-    } else {
-        wizDbCodes = [];
-    }
+    wizDbCodes = (role !== 'pending' && typeof dbFetchDossierCodes === 'function')
+        ? await dbFetchDossierCodes()
+        : [];
 
-    wizEditingPbId = null;
-    if ((role === 'base' || role === 'pending') && typeof dbGetMyPersonalDossier === 'function') {
-        const myDoc = await dbGetMyPersonalDossier();
-        if (myDoc) {
-            wizEditingPbId = myDoc.id;
-            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
-            setVal('wiz-id', myDoc.code);
-            setVal('wiz-name', myDoc.name);
-            setVal('wiz-age', myDoc.age || '');
-            setVal('wiz-district', myDoc.district);
-            setVal('wiz-aff', myDoc.affiliation);
-            setVal('wiz-grade', myDoc.grade);
-            setVal('wiz-status', myDoc.op_status);
-            setVal('wiz-rank', myDoc.rank);
-            setVal('wiz-tags', Array.isArray(myDoc.tags) ? myDoc.tags.join(', ') : '');
-            setVal('wiz-photo-url', myDoc.photo_url);
-            const repBox = document.getElementById('wiz-reports');
-            if (repBox && Array.isArray(myDoc.reports) && myDoc.reports.length) {
-                repBox.innerHTML = '';
-                myDoc.reports.forEach(r => wizAddReport({ title: r.title, audioUrl: r.audio, content: r.content }));
-            }
-            addSystemLog(`Loaded personal dossier ${myDoc.code} for editing.`);
-        }
-    }
+    await wizLoadPersonalDossier(role);
+    wizEnsureInitialId(role);
 
-    const idEl = document.getElementById('wiz-id');
-    if (idEl && !idEl.value.trim()) {
-        if (role === 'pending') {
-            idEl.value = 'TBCW-' + String(Math.floor(100 + Math.random() * 900));
-        } else if (typeof dbNextFreeDossierCode === 'function') {
-            idEl.value = dbNextFreeDossierCode(wizDbCodes.map(c => c.code));
-        }
-    }
     wizIdCheck(wizVal('wiz-id'));
     wizGoStep(0);
     wizRenderPreview();
 
-    setTimeout(() => {
-        submit_modal.classList.remove('opacity-0');
-        if (submit_box) submit_box.classList.add('window-open-active');
-        playSound(sfx.docOpen);
-    }, 10);
+    openAnimatedModal(submitModal, 'submit-box');
+}
+
+// --- БИНДИНГ КОНТРОЛОВ ---
+
+function setupWizardPhotoControls() {
+    const photoFile = byId('wiz-photo-file');
+    const photoPick = byId('wiz-photo-pick');
+    const photoClear = byId('wiz-photo-clear');
+    const thumb = byId('wiz-photo-thumb');
+    if (!photoFile || !photoPick || !photoClear || !thumb) return;
+
+    photoPick.addEventListener('click', () => {
+        safePlaySound('click');
+        photoFile.click();
+    });
+
+    photoFile.addEventListener('change', async () => {
+        const f = photoFile.files[0];
+        if (!f) return;
+        try {
+            wizPhotoDataUrl = await wizCompressImage(f);
+            wizPhotoBlob = wizDataUrlToBlob(wizPhotoDataUrl);
+            thumb.src = wizPhotoDataUrl;
+            thumb.classList.remove('hidden');
+            setText('wiz-photo-name', f.name + ' (compressed)');
+            photoClear.classList.remove('hidden');
+            safePlaySound('pickItem');
+            wizRenderPreview();
+            wizSaveDraft();
+        } catch (_) {
+            safeLog('PORTRAIT DECODE FAILED.', true);
+            safePlaySound('scannerUse');
+        }
+    });
+
+    photoClear.addEventListener('click', () => {
+        safePlaySound('click');
+        photoFile.value = '';
+        wizPhotoBlob = null;
+        wizPhotoDataUrl = '';
+        thumb.src = '';
+        thumb.classList.add('hidden');
+        setText('wiz-photo-name', 'no file');
+        photoClear.classList.add('hidden');
+        wizRenderPreview();
+        wizSaveDraft();
+    });
+}
+
+function setupWizardFieldListeners() {
+    WIZ_FIELDS.forEach(id => {
+        const el = byId(id);
+        if (!el) return;
+        el.addEventListener('input', () => {
+            if (id === 'wiz-id') wizIdCheck(wizVal('wiz-id'));
+            wizRenderPreview();
+            wizSaveDraft();
+        });
+    });
 }
 
 function setupWizardControls() {
     renderWizKindButtons();
-    const submit_modal = document.getElementById('submit-modal');
-    const submit_box = document.getElementById('submit-box');
-    const btn_open = document.getElementById('btn-open-submit');
-    const btn_close = document.getElementById('btn-close-submit');
 
-    if (btn_open) {
-        btn_open.addEventListener('click', () => wizOpen());
-    }
+    const btnOpen = byId('btn-open-submit');
+    const btnClose = byId('btn-close-submit');
 
-    if (btn_close) {
-        btn_close.addEventListener('click', () => {
-            playSound(sfx.click);
-            submit_modal.classList.add('opacity-0');
-            if (submit_box) submit_box.classList.remove('window-open-active');
-            setTimeout(() => { submit_modal.classList.add('hidden'); }, 300);
-        });
-    }
+    if (btnOpen) btnOpen.addEventListener('click', () => wizOpen());
+    if (btnClose) btnClose.addEventListener('click', () => closeAnimatedModal('submit-modal', 'submit-box'));
 
     document.querySelectorAll('.wiz-step-tab').forEach(t => {
         t.addEventListener('click', () => {
@@ -334,64 +385,35 @@ function setupWizardControls() {
             if (n <= wizMaxReached) wizGoStep(n);
         });
     });
-    document.getElementById('wiz-next').addEventListener('click', wizNext);
-    document.getElementById('wiz-back').addEventListener('click', () => { playSound(sfx.click); wizGoStep(wizStep - 1); });
-    document.getElementById('wiz-add-report').addEventListener('click', () => { wizAddReport(); wizSaveDraft(); });
-    document.getElementById('wiz-reset').addEventListener('click', wizReset);
-    document.getElementById('wiz-build').addEventListener('click', wizBuild);
-    document.getElementById('wiz-format-toggle').addEventListener('click', () => {
-        playSound(sfx.click);
-        document.getElementById('wiz-format-guide').classList.toggle('hidden');
-    });
 
-    // Портрет: файл
-    const photoFile = document.getElementById('wiz-photo-file');
-    document.getElementById('wiz-photo-pick').addEventListener('click', () => { playSound(sfx.click); photoFile.click(); });
-    photoFile.addEventListener('change', async () => {
-        const f = photoFile.files[0];
-        if (!f) return;
-        try {
-            wizPhotoDataUrl = await wizCompressImage(f);
-            wizPhotoBlob = wizDataUrlToBlob(wizPhotoDataUrl);
-            const thumb = document.getElementById('wiz-photo-thumb');
-            thumb.src = wizPhotoDataUrl;
-            thumb.classList.remove('hidden');
-            document.getElementById('wiz-photo-name').innerText = f.name + ' (compressed)';
-            document.getElementById('wiz-photo-clear').classList.remove('hidden');
-            playSound(sfx.pickItem);
-            wizRenderPreview();
-            wizSaveDraft();
-        } catch (e) {
-            addSystemLog('PORTRAIT DECODE FAILED.', true);
-            playSound(sfx.scannerUse);
-        }
-    });
-    document.getElementById('wiz-photo-clear').addEventListener('click', () => {
-        playSound(sfx.click);
-        photoFile.value = '';
-        wizPhotoBlob = null;
-        wizPhotoDataUrl = '';
-        const thumb = document.getElementById('wiz-photo-thumb');
-        thumb.src = ''; thumb.classList.add('hidden');
-        document.getElementById('wiz-photo-name').innerText = 'no file';
-        document.getElementById('wiz-photo-clear').classList.add('hidden');
-        wizRenderPreview();
-        wizSaveDraft();
-    });
+    const btnNext = byId('wiz-next');
+    const btnBack = byId('wiz-back');
+    const btnAddReport = byId('wiz-add-report');
+    const btnReset = byId('wiz-reset');
+    const btnBuild = byId('wiz-build');
+    const btnFormatToggle = byId('wiz-format-toggle');
+    const btnTogglePreview = byId('wiz-toggle-preview');
 
-    // Поля: превью + черновик + проверка ID
-    WIZ_FIELDS.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.addEventListener('input', () => {
-            if (id === 'wiz-id') wizIdCheck(wizVal('wiz-id'));
-            wizRenderPreview();
-            wizSaveDraft();
+    if (btnNext) btnNext.addEventListener('click', wizNext);
+    if (btnBack) btnBack.addEventListener('click', () => { safePlaySound('click'); wizGoStep(wizStep - 1); });
+    if (btnAddReport) btnAddReport.addEventListener('click', () => { wizAddReport(); wizSaveDraft(); });
+    if (btnReset) btnReset.addEventListener('click', wizReset);
+    if (btnBuild) btnBuild.addEventListener('click', wizBuild);
+    if (btnFormatToggle) {
+        btnFormatToggle.addEventListener('click', () => {
+            safePlaySound('click');
+            const guide = byId('wiz-format-guide');
+            if (guide) guide.classList.toggle('hidden');
         });
-    });
+    }
+    if (btnTogglePreview) {
+        btnTogglePreview.addEventListener('click', () => {
+            safePlaySound('click');
+            const previewCol = byId('wiz-preview-col');
+            if (previewCol) previewCol.classList.toggle('preview-open');
+        });
+    }
 
-    // Превью-тумблер (мобилка)
-    document.getElementById('wiz-toggle-preview').addEventListener('click', () => {
-        playSound(sfx.click);
-        document.getElementById('wiz-preview-col').classList.toggle('preview-open');
-    });
+    setupWizardPhotoControls();
+    setupWizardFieldListeners();
 }

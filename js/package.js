@@ -124,7 +124,9 @@ async function wizBuild() {
             }
             wizSubmitted = true;
             document.getElementById('wiz-build').style.display = 'none';
-            if (typeof dbLoadContent === 'function') {
+            if (typeof dbReloadContentAndUI === 'function') {
+                await dbReloadContentAndUI();
+            } else if (typeof dbLoadContent === 'function') {
                 await dbLoadContent();
                 if (typeof populateDistricts === 'function') populateDistricts();
                 if (typeof renderCards === 'function') renderCards();
