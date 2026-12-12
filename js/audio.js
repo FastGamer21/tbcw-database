@@ -1,67 +1,113 @@
-// --- TBCW AUDIO ENGINE ---
+// --- TBCW AUDIO ENGINE (MP3 + WEB AUDIO MICRO-SFX) ---
 
 const sfx = {
-    ambient: new Audio('sfx/ambient.mp3'),
     click: new Audio('sfx/click.mp3'),
     docOpen: new Audio('sfx/docopen.mp3'),
-    hover: new Audio('sfx/hover.mp3'),
     mapClick: new Audio('sfx/mapclick.mp3'),
-    mapHover: new Audio('sfx/hover.mp3'),
-    mapOpen: new Audio('sfx/docopen.mp3'),
-    typing: new Audio('sfx/typing.mp3'),
-    voicemes: new Audio('sfx/voicemes.mp3'),
-
-    // Новые звуки (ОБНОВЛЕННЫЕ ИМЕНА ИЗ ТВОЕЙ ПАПКИ)
-    terminalStart: new Audio('sfx/terminal_start.mp3'),
     scannerUse: new Audio('sfx/ScannerUse2.mp3'),
     keycardUse: new Audio('sfx/keycardUse.mp3'),
     pickItem: new Audio('sfx/pickItem.mp3')
 };
 
-sfx.ambient.loop = true;
-sfx.ambient.volume = 0.15;
-sfx.typing.loop = true;
-sfx.typing.volume = 0.3;
+sfx.error = sfx.scannerUse;
 
-sfx.click.volume = 0.3;
-sfx.docOpen.volume = 0.4;
-sfx.hover.volume = 0.05;
-sfx.mapClick.volume = 0.4;
-sfx.mapHover.volume = 0.15;
-sfx.mapOpen.volume = 0.4;
-sfx.voicemes.volume = 0.5;
+sfx.click.volume = 0.22;
+sfx.docOpen.volume = 0.35;
+sfx.mapClick.volume = 0.35;
+sfx.scannerUse.volume = 0.55;
+sfx.keycardUse.volume = 0.65;
+sfx.pickItem.volume = 0.65;
 
-sfx.terminalStart.volume = 0.6;
-sfx.scannerUse.volume = 0.8; 
-sfx.keycardUse.volume = 1.0; 
-sfx.pickItem.volume = 1.0; 
+let tbcwAudioCtx = null;
+
+function getUiAudioCtx() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!tbcwAudioCtx) tbcwAudioCtx = new Ctx();
+    if (tbcwAudioCtx.state === 'suspended') {
+        tbcwAudioCtx.resume().catch(() => {});
+    }
+    return tbcwAudioCtx;
+}
+
+function playUiTone(kind) {
+    if (window.tbcwAudioMuted) return;
+    const ctx = getUiAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const tone = (type, fStart, fEnd, dur, vol, delay = 0, filterFreq = 0) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(fStart, now + delay);
+        if (fEnd !== fStart) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), now + delay + dur);
+        }
+        gain.gain.setValueAtTime(0.0001, now + delay);
+        gain.gain.linearRampToValueAtTime(vol, now + delay + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+
+        if (filterFreq > 0) {
+            const flt = ctx.createBiquadFilter();
+            flt.type = 'lowpass';
+            flt.frequency.setValueAtTime(filterFreq, now + delay);
+            osc.connect(flt);
+            flt.connect(gain);
+        } else {
+            osc.connect(gain);
+        }
+        gain.connect(ctx.destination);
+        osc.start(now + delay);
+        osc.stop(now + delay + dur + 0.01);
+    };
+
+    switch (kind) {
+        case 'terminalStart':
+            tone('triangle', 220, 260, 0.08, 0.08, 0, 900);
+            tone('triangle', 330, 392, 0.09, 0.075, 0.07, 1200);
+            tone('sine', 520, 520, 0.14, 0.065, 0.14, 1600);
+            break;
+        case 'winClose':
+            tone('triangle', 240, 95, 0.065, 0.11, 0, 620);
+            break;
+        case 'winMin':
+            tone('sine', 520, 270, 0.055, 0.075, 0, 1200);
+            break;
+        case 'winMax':
+            tone('sine', 330, 560, 0.055, 0.075, 0, 1400);
+            break;
+        case 'palette':
+            tone('triangle', 760, 680, 0.02, 0.055, 0, 1800);
+            tone('triangle', 1080, 960, 0.026, 0.05, 0.022, 2200);
+            break;
+        case 'toggle':
+            tone('square', 920, 640, 0.022, 0.032, 0, 1500);
+            break;
+        case 'tab':
+            tone('triangle', 620, 410, 0.026, 0.052, 0, 1400);
+            break;
+        default:
+            break;
+    }
+}
 
 function playSound(sound) {
-    if (!sound) return;
-    sound.currentTime = 0; 
-    sound.play().catch(e => console.log("Audio play prevented: ", e));
+    if (!sound || window.tbcwAudioMuted) return;
+    if (typeof sound === 'string') {
+        if (sfx[sound]) {
+            sound = sfx[sound];
+        } else {
+            playUiTone(sound);
+            return;
+        }
+    }
+    sound.currentTime = 0;
+    sound.play().catch(() => {});
 }
 
 function stopSound(sound) {
-    if (!sound) return;
+    if (!sound || typeof sound.pause !== 'function') return;
     sound.pause();
     sound.currentTime = 0;
-}
-
-function fadeOutSound(sound, duration = 2000) {
-    if (!sound || sound.paused) return;
-    const step = sound.volume / (duration / 50);
-    const fade = setInterval(() => {
-        if (sound.volume - step > 0) {
-            sound.volume -= step;
-        } else {
-            sound.volume = 0;
-            sound.pause();
-            clearInterval(fade);
-        }
-    }, 50);
-}
-
-function initGlobalSounds() {
-    playSound(sfx.ambient);
 }

@@ -292,6 +292,62 @@
       },
       {
         "hidden": false,
+        "id": "select_section_lore",
+        "maxSelect": 1,
+        "name": "section",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "factions",
+          "chronicle",
+          "incidents",
+          "reports",
+          "misc"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "json_tags_lore",
+        "maxSize": 100000,
+        "name": "tags",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json_districts_lore",
+        "maxSize": 100000,
+        "name": "districts",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text_event_date_lore",
+        "name": "event_date",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json_related_dossiers_lore",
+        "maxSize": 100000,
+        "name": "related_dossiers",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
         "id": "text_content",
         "name": "content",
         "presentable": false,

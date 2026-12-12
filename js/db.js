@@ -26,18 +26,56 @@ function dbResolveMediaUrl(record, rawPath) {
     return match ? dbFileUrl(record, match) : rawPath;
 }
 
-function dbResolveInlineImages(record, text) {
+function dbResolveInlineMedia(record, text) {
     if (!text || !record || !Array.isArray(record.media_files) || !record.media_files.length) return text;
-    return String(text).replace(/\[img\]([^\[\]]+?)\[\/img\]/gi, (_, rawPath) => {
-        return `[img]${dbResolveMediaUrl(record, rawPath.trim())}[/img]`;
+    let out = String(text).replace(/\[img([^\]]*)\]([^\[\]]+?)\[\/img\]/gi, (_, attrs, rawPath) => {
+        return `[img${attrs || ''}]${dbResolveMediaUrl(record, rawPath.trim())}[/img]`;
     });
+    out = out.replace(/\[audio\]([^\[\]]+?)\[\/audio\]/gi, (_, rawPath) => {
+        return `[audio]${dbResolveMediaUrl(record, rawPath.trim())}[/audio]`;
+    });
+    return out;
+}
+
+const dbResolveInlineImages = dbResolveInlineMedia;
+
+function dbExtractAudioAttachments(record) {
+    if (!record || !Array.isArray(record.media_files)) return [];
+    return record.media_files
+        .filter(f => /\.(mp3|wav|ogg|m4a|webm)$/i.test(f))
+        .map(f => ({ name: f, url: dbFileUrl(record, f) }));
+}
+
+function dbMapLoreDoc(r) {
+    const validSections = ['factions', 'chronicle', 'incidents', 'reports', 'misc'];
+    const rawSec = String(r.section || '').toLowerCase();
+    const section = validSections.includes(rawSec)
+        ? rawSec
+        : (r.category === 'branch' ? 'factions' : 'misc');
+
+    return {
+        pb_id: r.id,
+        id: r.doc_id,
+        title: r.title,
+        category: r.category || 'lore',
+        section,
+        tags: Array.isArray(r.tags) ? r.tags : [],
+        districts: Array.isArray(r.districts) ? r.districts : [],
+        event_date: r.event_date || '',
+        related_dossiers: Array.isArray(r.related_dossiers) ? r.related_dossiers : [],
+        is_public_brief: Boolean(r.is_public_brief),
+        content: dbResolveInlineMedia(r, r.content || ''),
+        raw_content: r.content || '',
+        audio_files: dbExtractAudioAttachments(r),
+        updated: r.updated || r.created || ''
+    };
 }
 
 function dbMapDossier(r) {
     const reports = Array.isArray(r.reports) ? r.reports.map(rep => ({
         ...rep,
         audio: rep.audio ? dbResolveMediaUrl(r, rep.audio) : '',
-        content: rep.content ? dbResolveInlineImages(r, rep.content) : ''
+        content: rep.content ? dbResolveInlineMedia(r, rep.content) : ''
     })) : [];
     const photo = r.photo_file ? dbFileUrl(r, r.photo_file) : (r.photo_url || '');
     return {
@@ -96,12 +134,7 @@ async function dbLoadContent() {
             sort: 'doc_id'
         });
         if (pbLore.length && typeof lore_chapters !== 'undefined') {
-            lore_chapters.splice(0, lore_chapters.length, ...pbLore.map(r => ({
-                id: r.doc_id,
-                title: r.title,
-                category: r.category || 'lore',
-                content: dbResolveInlineImages(r, r.content)
-            })));
+            lore_chapters.splice(0, lore_chapters.length, ...pbLore.map(dbMapLoreDoc));
         }
     } catch (e) {
         console.error('LORE LOAD FAILED:', getErrorMessage(e));
@@ -236,7 +269,7 @@ async function dbPublishDossier(data, media, kind = 'personal', existingPbId = n
     return { ok: false, message: 'PUBLISH FAILED' };
 }
 
-async function dbPublishLore(doc, media) {
+async function dbPublishLore(doc, media, existingPbId = null) {
     if (!authClient || !authProfile) return { ok: false, message: 'AUTH OFFLINE' };
     if (authProfile.role === 'guest') return { ok: false, message: 'GUEST CANNOT PUBLISH' };
 
@@ -244,18 +277,30 @@ async function dbPublishLore(doc, media) {
     const fd = new FormData();
     fd.append('doc_id', doc.doc_id);
     fd.append('title', doc.title);
-    fd.append('category', doc.category || 'lore');
+    fd.append('category', doc.category || (doc.section === 'factions' ? 'branch' : 'lore'));
+    if (doc.section) fd.append('section', doc.section);
+    if (Array.isArray(doc.tags)) fd.append('tags', JSON.stringify(doc.tags));
+    if (Array.isArray(doc.districts)) fd.append('districts', JSON.stringify(doc.districts));
+    fd.append('event_date', doc.event_date || '');
+    if (Array.isArray(doc.related_dossiers)) fd.append('related_dossiers', JSON.stringify(doc.related_dossiers));
     fd.append('content', doc.content);
-    fd.append('is_public_brief', 'false');
+    fd.append('is_public_brief', doc.is_public_brief ? 'true' : 'false');
     fd.append('mod_status', modStatus);
-    fd.append('author', authProfile.id);
+    if (!existingPbId) fd.append('author', authProfile.id);
     if (media && media.message) fd.append('note', media.message);
 
     if (media && Array.isArray(media.images)) {
         media.images.forEach(img => fd.append('media_files', img.blob, img.name));
     }
+    if (media && Array.isArray(media.audio)) {
+        media.audio.forEach(a => fd.append('media_files', a.blob, a.name));
+    }
 
     try {
+        if (existingPbId) {
+            await authClient.collection('lore_docs').update(existingPbId, fd);
+            return { ok: true, message: 'UPDATED' };
+        }
         await authClient.collection('lore_docs').create(fd);
         return { ok: true, message: modStatus === 'approved' ? 'PUBLISHED' : 'SENT FOR MODERATION (PENDING)' };
     } catch (e) {

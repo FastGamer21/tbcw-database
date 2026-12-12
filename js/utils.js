@@ -44,7 +44,7 @@ function escapeHtml(value) {
 }
 
 function formatIsoDate(iso, withTime = false) {
-    if (!iso) return '—';
+    if (!iso) return '-';
     const str = String(iso);
     return withTime ? str.slice(0, 16).replace('T', ' ') : str.slice(0, 10);
 }
@@ -79,10 +79,46 @@ function renderParsedText(text) {
 
 function safePlaySound(soundOrKey) {
     if (typeof playSound !== 'function' || !soundOrKey) return;
-    const audio = (typeof soundOrKey === 'string' && typeof sfx !== 'undefined')
-        ? sfx[soundOrKey]
-        : soundOrKey;
-    if (audio) playSound(audio);
+    if (typeof soundOrKey === 'string') {
+        if (typeof sfx !== 'undefined' && sfx[soundOrKey]) {
+            playSound(sfx[soundOrKey]);
+            return;
+        }
+        if (typeof playUiTone === 'function') {
+            playUiTone(soundOrKey);
+        }
+        return;
+    }
+    playSound(soundOrKey);
+}
+
+function wizCompressImage(file, maxSide = 400, quality = 0.85) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            URL.revokeObjectURL(url);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('IMAGE DECODE FAILED')); };
+        img.src = url;
+    });
+}
+
+function wizDataUrlToBlob(dataUrl) {
+    const [head, b64] = dataUrl.split(',');
+    const mime = (head.match(/data:(.*?);/) || [])[1] || 'application/octet-stream';
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime });
 }
 
 function safeLog(message, isError = false) {

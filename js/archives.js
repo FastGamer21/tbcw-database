@@ -1,211 +1,295 @@
-// --- TBCW LORE ARCHIVES MODULE (DRAG AND DROP / CLICK) ---
+// --- TBCW OS: LORE ARCHIVES EXPLORER & KRAFT ARCHIVAL DOCUMENT SHEETS ---
 
-let archiveListScrambled = false; // Флаг: список архивов глитчит только 1 раз за сессию
+const ARCHIVE_SECTIONS = [
+    { id: 'all', label: 'All' },
+    { id: 'factions', label: 'Factions' },
+    { id: 'chronicle', label: 'Chronicle' },
+    { id: 'incidents', label: 'Incidents' },
+    { id: 'reports', label: 'Reports' },
+    { id: 'misc', label: 'Misc' }
+];
 
-function applyClassifiedRedaction(text) {
-    const secretWords = ["Lobotomy Corporation", "White Nights", "Black Days", "Singularity", "The Head", "The Eye", "The Claw", "NEIN", "Distortions", "Eldritch Whales"];
-    let redactedText = text;
-    secretWords.forEach(word => {
-        const regex = new RegExp(word, 'gi');
-        redactedText = redactedText.replace(regex, `<span class="redacted" title="[ DECRYPT TO VIEW ]">${word}</span>`);
-    });
-    return redactedText;
+const ARCHIVE_SECTION_META = {
+    factions: { form: 'FACTION BRIEFING', stamp: 'REGISTERED', codePrefix: 'FAC', bodyLabel: '02. Organization Overview' },
+    chronicle: { form: 'OFFICE CHRONICLE ENTRY', stamp: 'ARCHIVED', codePrefix: 'CHR', bodyLabel: '02. Journal Entry' },
+    incidents: { form: 'INCIDENT REPORT', stamp: 'INCIDENT FILE', codePrefix: 'INC', bodyLabel: '02. Incident Account' },
+    reports: { form: 'FIELD REPORT', stamp: 'FILED', codePrefix: 'RPT', bodyLabel: '02. Report Transcript' },
+    misc: { form: 'ARCHIVAL RECORD', stamp: 'ARCHIVED', codePrefix: 'ARC', bodyLabel: '02. Record Contents' }
+};
+
+function getArchiveSectionMeta(section) {
+    return ARCHIVE_SECTION_META[section] || ARCHIVE_SECTION_META.misc;
 }
 
-function setupArchiveControls() {
-    const archive_modal = document.getElementById('archive-modal');
-    const archive_list = document.getElementById('archive-list');
-    const archive_box = document.getElementById('archive-box');
-    
-    const reader_bay = document.getElementById('reader-bay');
-    const reader_status = document.getElementById('reader-status');
-    const decryption_screen = document.getElementById('decryption-screen');
-    const decryption_text = document.getElementById('decryption-text');
-    const reader_content = document.getElementById('archive-reader-content');
+function openLoreDocWindow(docId) {
+    const list = Array.isArray(lore_chapters) ? lore_chapters : [];
+    const doc = list.find(d => d.id === docId);
+    if (!doc) return;
 
-    if(document.getElementById('btn-open-archives')) {
-        document.getElementById('btn-open-archives').addEventListener('click', () => {
-            playSound(sfx.click)
-            addSystemLog('Accessing secure lore archives');
-            
-            if(archive_list && archive_list.children.length === 0 && typeof lore_chapters !== 'undefined') {
-                
-                const categories = {
-                    "branch": ">> BRANCHES & FACTIONS",
-                    "lore": ">> GENERAL ARCHIVES"
-                };
+    const sec = doc.section || 'misc';
+    const meta = getArchiveSectionMeta(sec);
+    const districts = Array.isArray(doc.districts) ? doc.districts : [];
+    const tags = Array.isArray(doc.tags) ? doc.tags : [];
+    const related = Array.isArray(doc.related_dossiers) ? doc.related_dossiers : [];
+    const audioFiles = Array.isArray(doc.audio_files) ? doc.audio_files : [];
 
-                Object.keys(categories).forEach(cat => {
-                    const items = lore_chapters.filter(c => c.category === cat || (!c.category && cat === "lore"));
-                    
-                    if (items.length > 0) {
-                        const header = document.createElement('div');
-                        header.className = "text-[10px] theme-text font-bold mt-5 mb-2 border-b theme-border pb-1 uppercase tracking-widest opacity-80 pointer-events-none";
-                        if (archive_list.children.length === 0) header.classList.remove('mt-5');
-                        header.innerText = categories[cat];
-                        archive_list.appendChild(header);
+    const dateLeadHtml = (sec === 'chronicle' && doc.event_date)
+        ? `<div class="kraft-date-lead">${escapeHtml(doc.event_date)}</div>`
+        : '';
 
-                        items.forEach((chapter) => {
-                            const li = document.createElement('li');
-                            li.className = "cursor-grab active:cursor-grabbing group relative bg-[#050505] border border-gray-800 p-2 hover:theme-border transition-colors ui-element flex items-center gap-3";
-                            li.draggable = true;
-                            li.dataset.id = chapter.id; 
-                            
-                            li.innerHTML = `
-                                <div class="w-12 h-16 shrink-0 lore-drive flex flex-col relative group-hover:theme-border transition-colors pointer-events-none">
-                                    <div class="ml-2 flex-1 flex flex-col w-full bg-[#050505]/50">
-                                        <div class="h-2 w-full border-b border-gray-800 flex justify-end items-center px-1 pt-1">
-                                            <div class="w-1 h-1 rounded-full drive-led idle"></div>
-                                        </div>
-                                        <div class="flex-1 flex items-center justify-center pr-2">
-                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-4 h-4 theme-text opacity-40 group-hover:opacity-100 transition-opacity">
-                                                <path stroke-linecap="square" stroke-linejoin="miter" stroke-width="2" d="M6 18h12M6 14h12M6 10h12" />
-                                            </svg>
-                                        </div>
-                                    </div>
-                                    <div class="drive-serial font-mono-custom">SN-${Math.floor(1000 + Math.random()*9000)}</div>
-                                </div>
-                                <div class="flex-1 min-w-0 pointer-events-none pl-1">
-                                    <div class="text-[9px] theme-text font-mono-custom mb-0.5 glitch-text" data-val="${chapter.id}">${chapter.id}</div>
-                                    <div class="text-xs text-gray-300 font-bold truncate font-mono-custom glitch-text" data-val="${chapter.title}">${chapter.title}</div>
-                                </div>
-                            `;
-                            
-                            li.addEventListener('mouseenter', () => playSound(sfx.hover));
-                            
-                            // ЗВУК ДРАГА SCP (PickItem)
-                            li.addEventListener('dragstart', (e) => {
-                                playSound(sfx.pickItem);
-                                e.dataTransfer.setData('text/plain', chapter.id);
-                                e.dataTransfer.effectAllowed = 'move';
-                                setTimeout(() => li.classList.add('opacity-40'), 0);
-                            });
+    const metaCells = [];
+    metaCells.push(`
+        <div class="kraft-cell">
+            <span class="kraft-cell-label">01. Section</span>
+            <div class="kraft-cell-val">${meta.form}</div>
+        </div>
+    `);
+    metaCells.push(`
+        <div class="kraft-cell">
+            <span class="kraft-cell-label">Event Date</span>
+            <div class="kraft-cell-val">${escapeHtml(doc.event_date || 'Undated')}</div>
+        </div>
+    `);
 
-                            li.addEventListener('dragend', () => { li.classList.remove('opacity-40'); });
-                            
-                            // ЗВУК КЛИКА SCP (PickItem)
-                            li.addEventListener('click', () => { 
-                                playSound(sfx.pickItem);
-                                processDriveInsertion(chapter); 
-                            });
+    if (districts.length) {
+        metaCells.push(`
+            <div class="kraft-cell ${related.length ? '' : 'is-wide'}">
+                <span class="kraft-cell-label">Linked Districts</span>
+                <div class="kraft-cell-val" style="display:flex;flex-wrap:wrap;gap:8px;">
+                    ${districts.map(dist => `<button type="button" class="kraft-link-btn" data-arc-map="${escapeHtml(dist)}">Sector ${escapeHtml(dist)}</button>`).join('')}
+                </div>
+            </div>
+        `);
+    }
 
-                            archive_list.appendChild(li);
-                        });
-                    }
+    if (related.length) {
+        metaCells.push(`
+            <div class="kraft-cell ${districts.length ? '' : 'is-wide'}">
+                <span class="kraft-cell-label">Related Operatives</span>
+                <div class="kraft-cell-val" style="display:flex;flex-wrap:wrap;gap:8px;">
+                    ${related.map(code => `<button type="button" class="kraft-link-btn" data-arc-dossier="${escapeHtml(code)}">${escapeHtml(code)}</button>`).join('')}
+                </div>
+            </div>
+        `);
+    }
+
+    const tagsHtml = tags.length
+        ? `<div class="kraft-tags">${tags.map(t => `<span class="kraft-tag">#${escapeHtml(t)}</span>`).join('')}</div>`
+        : '';
+
+    const contentRaw = doc.content || '';
+    const extraAudio = audioFiles.filter(a => !contentRaw.includes(a.url));
+    const audioBlockHtml = extraAudio.length
+        ? extraAudio.map(a => (typeof renderCustomAudioPlayer === 'function'
+            ? renderCustomAudioPlayer(a.url, `Audio attachment: ${a.name}`)
+            : '')).join('')
+        : '';
+
+    const bodyCls = sec === 'reports' ? 'kraft-body is-mono' : 'kraft-body';
+
+    if (typeof osSetRouteHash === 'function') osSetRouteHash('archives', doc.id);
+
+    wmOpen({
+        id: `lore-${doc.id}`,
+        code: `${meta.codePrefix} · ${doc.id}`,
+        title: doc.title || doc.id,
+        width: 710,
+        height: 580,
+        flush: true,
+        contentHtml: `
+            <div class="kraft-stage">
+                <article class="kraft-frame">
+                    <div class="kraft-sheet">
+                        <div class="kraft-kicker">
+                            <span>${meta.form}: ${escapeHtml(doc.id)}</span>
+                            <span class="kraft-stamp-inline">${meta.stamp}</span>
+                        </div>
+
+                        ${dateLeadHtml}
+                        <h2 class="kraft-title">${escapeHtml(doc.title || 'Untitled record')}</h2>
+                        <p class="kraft-sub">The Backstreets Commonwealth Archival Ledger</p>
+
+                        <div class="kraft-grid">${metaCells.join('')}</div>
+                        ${tagsHtml}
+
+                        ${audioBlockHtml}
+
+                        <div class="kraft-section">
+                            <div class="kraft-section-head">
+                                <span>${meta.bodyLabel}</span>
+                                <span>${escapeHtml(doc.id)}</span>
+                            </div>
+                            <div class="${bodyCls}">${typeof parseLogText === 'function' ? parseLogText(contentRaw) : escapeHtml(contentRaw)}</div>
+                        </div>
+
+                        <div class="kraft-footer">
+                            <span>RECORD ID: ${escapeHtml(doc.id)}</span>
+                            ${districts.length ? `<button type="button" class="kraft-link-btn" data-arc-map="${escapeHtml(districts[0])}">Show Sector ${escapeHtml(districts[0])} on City Map</button>` : '<span>ARCHIVE COPY</span>'}
+                        </div>
+                    </div>
+                </article>
+            </div>
+        `,
+        onMount: body => {
+            if (typeof initCustomAudioPlayers === 'function') initCustomAudioPlayers(body);
+
+            body.querySelectorAll('[data-arc-map]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (typeof openMapApp === 'function') openMapApp(btn.dataset.arcMap);
                 });
-            }
-            
-            archive_modal.classList.remove('hidden');
-            setTimeout(() => { 
-                archive_modal.classList.remove('opacity-0');
-                if(archive_box) archive_box.classList.add('window-open-active');
-                playSound(sfx.docOpen);
-                
-                // ГЛИТЧИМ СПИСОК ТОЛЬКО ОДИН РАЗ
-                if (archive_list && !archiveListScrambled) {
-                    scrambleText(archive_list.querySelectorAll('.glitch-text'));
-                    archiveListScrambled = true;
-                }
-            }, 10);
-        });
-    }
-
-    if(reader_bay) {
-        reader_bay.addEventListener('dragover', (e) => {
-            e.preventDefault(); 
-            e.dataTransfer.dropEffect = 'move';
-            reader_bay.classList.add('theme-border');
-            reader_status.innerText = "[ RELEASE TO MOUNT DRIVE ]";
-        });
-
-        reader_bay.addEventListener('dragleave', () => {
-            reader_bay.classList.remove('theme-border');
-            reader_status.innerText = "[ AWAITING DRIVE INSERTION ]";
-        });
-
-        reader_bay.addEventListener('drop', (e) => {
-            e.preventDefault();
-            reader_bay.classList.remove('theme-border');
-            
-            const drive_id = e.dataTransfer.getData('text/plain');
-            const chapter = lore_chapters.find(c => c.id === drive_id);
-
-            if(chapter) { processDriveInsertion(chapter); }
-        });
-    }
-
-    function processDriveInsertion(chapter) {
-        playSound(sfx.click); 
-        playSound(sfx.typing); 
-
-        reader_bay.classList.remove('reader-empty');
-        reader_bay.classList.add('reader-filled');
-
-        reader_content.classList.add('hidden', 'opacity-0');
-        decryption_screen.classList.remove('hidden');
-        
-        const hack_text = `> MOUNTING VOLUME [${chapter.id}]...\n> BYPASSING SECURE ENCRYPTION PROTOCOLS...\n> EXTRACTING DATA SECTORS [||||||||||||] 100%`;
-        decryption_text.innerText = hack_text;
-        decryption_text.setAttribute('data-val', hack_text);
-        scrambleText([decryption_text]);
-
-        addSystemLog(`Commencing decryption of ${chapter.id}`);
-
-        document.querySelectorAll('.drive-led').forEach(led => {
-            led.className = "w-1 h-1 rounded-full drive-led idle";
-        });
-
-        const active_drive = document.querySelector(`li[data-id="${chapter.id}"] .drive-led`);
-        if(active_drive) {
-            active_drive.className = "w-1.5 h-1.5 rounded-full drive-led active";
+            });
+            body.querySelectorAll('[data-arc-dossier]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (typeof openDossierWindow === 'function') openDossierWindow(btn.dataset.arcDossier);
+                });
+            });
         }
+    });
+}
 
-        const decrypted_content = chapter.content;
+function mountArchivesWindow(initialSection = 'all') {
+    let activeSection = initialSection;
+    let activeTag = '';
+    let searchQuery = '';
+    let sortByDate = initialSection === 'chronicle';
 
-        setTimeout(() => {
-            playSound(sfx.docOpen);
-            decryption_screen.classList.add('hidden');
-            
-            reader_content.classList.remove('hidden');
-            setTimeout(() => reader_content.classList.remove('opacity-0'), 50);
+    if (typeof osSetRouteHash === 'function') osSetRouteHash('archives');
 
-            document.getElementById('archive-title').innerText = chapter.title;
-            document.getElementById('archive-title').setAttribute('data-val', chapter.title);
+    wmOpen({
+        id: 'app-archives',
+        code: 'ARC-02',
+        title: 'Lore Archives',
+        width: 740,
+        height: 500,
+        flush: true,
+        contentHtml: `
+            <div class="dos-toolbar">
+                <div class="dos-search-wrap">
+                    <input type="search" class="os-input" id="arc-win-search" aria-label="Search archives" placeholder="Search title, tag, sector, content...">
+                </div>
+                <button type="button" class="dos-chip ${sortByDate ? 'is-active' : ''}" id="arc-sort-date">Chronological</button>
+            </div>
+            <div class="arc-section-bar" id="arc-section-bar">
+                ${ARCHIVE_SECTIONS.map(s => `
+                    <button type="button" class="dos-chip ${s.id === activeSection ? 'is-active' : ''}" data-arc-sec="${s.id}">
+                        ${s.label}
+                    </button>
+                `).join('')}
+            </div>
+            <div class="arc-tag-bar hidden" id="arc-tag-bar"></div>
+            <div class="dos-list" id="arc-win-list"></div>
+            <div class="dos-statusbar">
+                <span id="arc-win-count">0 documents</span>
+                <span>Select a record to open archival sheet</span>
+            </div>
+        `,
+        onMount: body => {
+            const listEl = body.querySelector('#arc-win-list');
+            const countEl = body.querySelector('#arc-win-count');
+            const searchEl = body.querySelector('#arc-win-search');
+            const tagBar = body.querySelector('#arc-tag-bar');
+            const sortBtn = body.querySelector('#arc-sort-date');
 
-            document.getElementById('archive-id').innerText = chapter.id;
-            document.getElementById('archive-id').setAttribute('data-val', chapter.id);
+            const renderTags = docs => {
+                const tagSet = new Set();
+                docs.forEach(d => (d.tags || []).forEach(t => tagSet.add(t)));
+                const tags = Array.from(tagSet).sort();
+                if (!tags.length) {
+                    tagBar.classList.add('hidden');
+                    return;
+                }
+                tagBar.classList.remove('hidden');
+                tagBar.innerHTML = `<span class="mono" style="font-size:10px;color:var(--ink-muted);margin-right:4px;">Tags:</span>` +
+                    tags.map(t => `<button type="button" class="dos-chip ${activeTag === t ? 'is-active' : ''}" data-arc-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join('') +
+                    (activeTag ? `<button type="button" class="dos-chip" data-arc-tag="">Clear</button>` : '');
 
-            document.getElementById('archive-content').innerHTML = typeof applyClassifiedRedaction === 'function' ? applyClassifiedRedaction(typeof parseLogText === 'function' ? parseLogText(decrypted_content) : decrypted_content) : decrypted_content;
-
-            // Расшифровка флешки работает ВСЕГДА
-            scrambleText([document.getElementById('archive-title'), document.getElementById('archive-id')]);
-            
-            // Звук ОШИБКИ (ScannerUse) для ERROR_404
-            if (chapter.id === "ERROR_404") {
-                playSound(sfx.scannerUse); 
-                addSystemLog(`Decryption failed. Data purged.`, true);
-            } else {
-                addSystemLog(`Decryption successful.`);
-            }
-        }, 1800);
-    }
-
-    if(document.getElementById('btn-close-archive')) {
-        document.getElementById('btn-close-archive').addEventListener('click', () => {
-            playSound(sfx.click);
-            archive_modal.classList.add('opacity-0');
-            if(archive_box) archive_box.classList.remove('window-open-active');
-            
-            setTimeout(() => { 
-                archive_modal.classList.add('hidden'); 
-                reader_bay.classList.remove('reader-filled');
-                reader_bay.classList.add('reader-empty');
-                reader_status.innerText = "[ DRAG OR CLICK DRIVE ]";
-                reader_content.classList.add('hidden', 'opacity-0');
-                document.querySelectorAll('.drive-led').forEach(led => {
-                    led.className = "w-1 h-1 rounded-full drive-led idle";
+                tagBar.querySelectorAll('[data-arc-tag]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        activeTag = activeTag === btn.dataset.arcTag ? '' : btn.dataset.arcTag;
+                        safePlaySound('click');
+                        renderList();
+                    });
                 });
-            }, 300);
-        }); 
-    }
+            };
+
+            const renderList = () => {
+                const all = Array.isArray(lore_chapters) ? lore_chapters : [];
+                renderTags(all);
+
+                const q = searchQuery.toLowerCase();
+                let filtered = all.filter(d => {
+                    if (activeSection !== 'all' && (d.section || 'misc') !== activeSection) return false;
+                    if (activeTag && !(d.tags || []).includes(activeTag)) return false;
+                    if (!q) return true;
+                    return [d.id, d.title, d.section, d.event_date, ...(d.tags || []), ...(d.districts || [])]
+                        .some(v => String(v || '').toLowerCase().includes(q));
+                });
+
+                if (sortByDate) {
+                    filtered = [...filtered].sort((a, b) => String(a.event_date || '9999').localeCompare(String(b.event_date || '9999')));
+                } else {
+                    filtered = [...filtered].sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
+                }
+
+                if (countEl) countEl.innerText = `${filtered.length} of ${all.length} documents`;
+
+                if (!filtered.length) {
+                    listEl.innerHTML = `<div class="os-state-box">${all.length ? 'No documents match this filter.' : 'No approved archival documents found.'}</div>`;
+                    return;
+                }
+
+                listEl.innerHTML = filtered.map(d => {
+                    const meta = getArchiveSectionMeta(d.section);
+                    const dists = (d.districts || []).length ? `Sectors: ${d.districts.join(', ')}` : '';
+                    const tagsLine = (d.tags || []).slice(0, 4).map(t => `#${t}`).join(' ');
+                    return `
+                        <button type="button" class="arc-row" data-open-lore="${escapeHtml(d.id)}">
+                            <span class="arc-row-id">${escapeHtml(d.id)}</span>
+                            <span style="min-width:0;display:block;">
+                                <span class="arc-row-title" style="display:block;">${escapeHtml(d.title || 'Untitled')}</span>
+                                <span class="arc-row-meta">
+                                    ${d.event_date ? `<span>Date: ${escapeHtml(d.event_date)}</span>` : ''}
+                                    ${dists ? `<span>${escapeHtml(dists)}</span>` : ''}
+                                    ${tagsLine ? `<span>${escapeHtml(tagsLine)}</span>` : ''}
+                                </span>
+                            </span>
+                            <span class="arc-row-sec">${escapeHtml(d.section || 'misc')}</span>
+                        </button>
+                    `;
+                }).join('');
+
+                listEl.querySelectorAll('[data-open-lore]').forEach(row => {
+                    row.addEventListener('click', () => openLoreDocWindow(row.dataset.openLore));
+                });
+            };
+
+            searchEl?.addEventListener('input', () => {
+                searchQuery = searchEl.value.trim();
+                renderList();
+            });
+
+            sortBtn?.addEventListener('click', () => {
+                sortByDate = !sortByDate;
+                sortBtn.classList.toggle('is-active', sortByDate);
+                safePlaySound('toggle');
+                renderList();
+            });
+
+            body.querySelectorAll('[data-arc-sec]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    body.querySelectorAll('[data-arc-sec]').forEach(b => b.classList.remove('is-active'));
+                    btn.classList.add('is-active');
+                    activeSection = btn.dataset.arcSec;
+                    if (activeSection === 'chronicle' && !sortByDate) {
+                        sortByDate = true;
+                        sortBtn?.classList.add('is-active');
+                    }
+                    safePlaySound('tab');
+                    renderList();
+                });
+            });
+
+            renderList();
+        }
+    });
 }

@@ -1,643 +1,448 @@
-// --- TBCW ENTRY POINT & GLOBAL EVENTS ---
+// --- TBCW OS: ENTRY POINT, LOCK SCREEN, SPLASH & SESSION ---
 
-function setupEscapeHandler() {
-    document.addEventListener('keydown', e => {
-        if (e.key !== 'Escape') return;
+let bootFinished = false;
+let bootTimers = [];
 
-        const isVisible = id => {
-            const el = byId(id);
-            return el && !el.classList.contains('hidden');
-        };
-
-        if (isVisible('doc-fs')) {
-            if (typeof wizFsClose === 'function') wizFsClose();
-            return;
-        }
-        if (isVisible('auth-modal')) {
-            if (typeof authCloseModal === 'function') authCloseModal();
-            return;
-        }
-        if (isVisible('admin-modal')) {
-            if (typeof authCloseAdmin === 'function') authCloseAdmin();
-            return;
-        }
-
-        if (isVisible('modal') && typeof closeModal === 'function') closeModal();
-        if (isVisible('map-modal')) byId('btn-close-map')?.click();
-        if (isVisible('archive-modal')) byId('btn-close-archive')?.click();
-        if (isVisible('submit-modal')) byId('btn-close-submit')?.click();
-    });
+function startSystemClocks() {
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const tick = () => {
+        const now = new Date();
+        const t = now.toTimeString().slice(0, 8);
+        const tb = byId('tb-clock');
+        const lc = byId('lock-clock');
+        const bigTime = byId('lock-big-time');
+        const bigDate = byId('lock-big-date');
+        if (tb) tb.innerText = t;
+        if (lc) lc.innerText = t;
+        if (bigTime) bigTime.innerText = t.slice(0, 5);
+        if (bigDate) bigDate.innerText = `${days[now.getDay()]}, ${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()}`;
+    };
+    tick();
+    setInterval(tick, 1000);
 }
 
-// --- РОЛЕВАЯ ВИДИМОСТЬ И СОСТОЯНИЕ СЕССИИ ---
-
-// Инлайн-стили: инлайн бьёт любой CSS (ui-element, lg:flex и пр.)
-function applyRoleVisibility(role) {
-    const isGuest = role === 'guest';
-    const isPending = role === 'pending';
-    const restricted = isGuest || isPending;
-
-    setVisible('dossier-grid', !restricted);
-    const promo = byId('guest-promo');
-    if (promo) promo.style.display = restricted ? 'block' : 'none';
-
-    const pendingBanner = byId('pending-banner');
-    if (pendingBanner) pendingBanner.classList.toggle('hidden', !isPending);
-
-    setVisible('btn-guest-login', isGuest);
-    setVisible('btn-guest-apply', isGuest);
-    setText('guest-protocol-label', isPending
-        ? '[ PENDING CLEARANCE // LIMITED PROTOCOL ]'
-        : '[ GUEST ACCESS // PUBLIC TERMINAL ]');
-
-    setVisible('panel-query', !restricted);
-    setVisible('btn-open-archives', !restricted);
-    setVisible('btn-open-submit', !restricted);
-    setVisible('btn-open-admin', role === 'admin');
-
-    const filesTitle = document.querySelector('.view-title');
-    if (filesTitle) filesTitle.style.display = restricted ? 'none' : '';
-}
-
-async function refreshPendingBanner() {
-    if (!authProfile || authProfile.role !== 'pending') return;
-    setText('pending-callsign-badge', `CALLSIGN: ${(authProfile.callsign || '?').toUpperCase()}`);
-
-    const myDoc = (typeof dbGetMyPersonalDossier === 'function') ? await dbGetMyPersonalDossier() : null;
-    if (!myDoc) {
-        setText('pending-status-title', '[ APPLICATION STATUS // DOSSIER REQUIRED ]');
-        setText('pending-status-text', 'Your account is active in pending mode, but your main character dossier has not been submitted yet. Complete your dossier in the HR Terminal for Administrator review.');
-        setText('btn-pending-edit', '[ FILL OPERATIVE DOSSIER ]');
-    } else if (myDoc.mod_status === 'rejected') {
-        setText('pending-status-title', '[ APPLICATION STATUS // REVISION REQUIRED ]');
-        setText('pending-status-text', `Your dossier (${myDoc.code} — ${myDoc.name}) was returned by the Administrator. Revise and resubmit it below, or reach out on Discord.`);
-        setText('btn-pending-edit', '[ EDIT & RESUBMIT DOSSIER ]');
-    } else {
-        setText('pending-status-title', '[ APPLICATION STATUS // PENDING MODERATION ]');
-        setText('pending-status-text', `Your application and dossier (${myDoc.code} — ${myDoc.name}) are queued for Administrator approval. Once approved, full terminal clearance will be granted.`);
-        setText('btn-pending-edit', '[ EDIT SUBMITTED DOSSIER ]');
-    }
-}
+// --- CLOCK IN / OUT & ON-SHIFT WIDGET ---
 
 function applyClockUI(clk) {
-    const btn = byId('btn-clock');
-    const rank = byId('rank-badge');
-    if (!btn || !rank) return;
-    if (!clk) {
-        btn.classList.add('hidden');
-        rank.classList.add('hidden');
-        return;
+    const trayBtn = byId('btn-clock');
+    const mobileBtn = byId('btn-mobile-clock');
+    const rankEl = byId('rank-badge');
+
+    const active = Boolean(clk);
+    if (trayBtn) {
+        trayBtn.classList.toggle('hidden', !active);
+        if (active) {
+            trayBtn.innerText = clk.state === 'in' ? 'Clock out' : 'Clock in';
+            trayBtn.classList.toggle('clocked-in', clk.state === 'in');
+        }
     }
-    btn.classList.remove('hidden');
-    btn.innerText = clk.state === 'in' ? '[ CLOCK OUT ]' : '[ CLOCK IN ]';
-    btn.classList.toggle('clocked-in', clk.state === 'in');
-    rank.classList.remove('hidden');
-    rank.innerText = `[RANK: ${clk.rank} · ${clk.days}D · ${clk.hours}H]`;
+    if (mobileBtn) {
+        mobileBtn.classList.toggle('hidden', !active);
+        if (active) mobileBtn.classList.toggle('is-active', clk.state === 'in');
+    }
+    if (rankEl && active) {
+        rankEl.innerText = `Rank: ${clk.rank} · ${clk.days}d ${clk.hours}h`;
+    }
 }
 
-async function refreshOnShiftList(approved) {
-    const panel = byId('panel-on-shift');
+async function refreshOnShiftWidget(approved) {
     const list = byId('on-shift-list');
     const count = byId('on-shift-count');
-    if (!panel || !list || !count) return;
+    osApplyPrefs();
+    if (!approved || !list || !count || typeof dbActiveShiftMembers !== 'function') return;
 
-    if (!approved || typeof dbActiveShiftMembers !== 'function') {
-        panel.classList.add('hidden');
-        return;
+    try {
+        const active = await dbActiveShiftMembers();
+        count.innerText = String(active.length);
+        list.innerHTML = active.length
+            ? active.map(m => `<li><span class="widget-shift-dot"></span>${escapeHtml(m.callsign || 'Operative')}</li>`).join('')
+            : '<li style="color:var(--ink-muted);">Nobody on shift</li>';
+    } catch (_) {
+        count.innerText = '0';
     }
-
-    panel.classList.remove('hidden');
-    const active = await dbActiveShiftMembers();
-    count.textContent = String(active.length);
-    list.innerHTML = active.length
-        ? active.map(m => {
-            const name = escapeHtml((m.callsign || 'OPERATIVE').toUpperCase());
-            return `<li class="flex items-center justify-between gap-2"><span class="truncate"><span class="text-emerald-400 mr-1.5">●</span>${name}</span></li>`;
-        }).join('')
-        : '<li class="text-gray-600">&gt; NO ACTIVE UNITS</li>';
 }
 
+async function handleClockToggle() {
+    if (typeof dbClockToggle !== 'function') return;
+    try {
+        const clk = await dbClockToggle();
+        applyClockUI(clk);
+        await refreshOnShiftWidget(true);
+        safePlaySound('keycardUse');
+    } catch (err) {
+        console.warn('Clock toggle error:', err);
+    }
+}
+
+// Hook for dbLoadContent() guest briefs
+window.dbFillGuestBrief = function (rows) {
+    window.tbcwPublicBriefs = Array.isArray(rows) ? rows : [];
+};
+
+// --- SESSION & AUTH SYNC ---
+
 async function applyAuthenticatedState(profile) {
-    const p = profile || (typeof authGuestProfile === 'function' ? authGuestProfile() : { id: null, callsign: 'GUEST', role: 'guest' });
+    const p = profile || authGuestProfile();
     authProfile = p;
-    if (typeof authUpdateBadge === 'function') authUpdateBadge(p);
-    applyRoleVisibility(p.role);
+    const isApproved = authIsApprovedRole(p.role);
 
-    const approved = typeof authIsApprovedRole === 'function'
-        ? authIsApprovedRole(p.role)
-        : (p.role !== 'guest' && p.role !== 'pending');
+    authUpdateBadge(p);
+    const badgeEl = byId('auth-badge');
+    if (badgeEl) {
+        badgeEl.innerText = (!p.id || p.role === 'guest')
+            ? 'Guest'
+            : `${p.callsign || 'Operative'} · ${p.role || 'base'}`;
+    }
+    if (typeof authSyncKeycardProfile === 'function') {
+        authSyncKeycardProfile(p);
+    }
 
-    if (approved && typeof dbClockStatus === 'function') {
-        applyClockUI(await dbClockStatus());
+    if (typeof dbLoadContent === 'function') {
+        try {
+            await dbLoadContent();
+        } catch (err) {
+            console.warn('Content load failed:', err);
+        }
+    }
+
+    if (isApproved && typeof dbClockStatus === 'function') {
+        try {
+            applyClockUI(await dbClockStatus());
+        } catch (_) {
+            applyClockUI(null);
+        }
     } else {
         applyClockUI(null);
     }
-    await refreshOnShiftList(approved);
 
-    if (typeof dbReloadContentAndUI === 'function') {
-        await dbReloadContentAndUI();
-    } else if (typeof dbLoadContent === 'function') {
-        await dbLoadContent();
-        if (typeof populateDistricts === 'function') populateDistricts();
-        if (typeof renderCards === 'function') renderCards();
-    }
-
-    if (p.role === 'pending') await refreshPendingBanner();
-    if (typeof authSyncKeycardProfile === 'function') authSyncKeycardProfile(p);
+    await refreshOnShiftWidget(isApproved);
+    osRenderDesktopAndStart();
+    if (bootFinished) osHandleHashRoute();
 }
 
-window.applyAuthenticatedState = applyAuthenticatedState;
-window.refreshPendingBanner = refreshPendingBanner;
+// --- DIRECT HASH LINKS (#dossiers/TBCW-001, #archives/DOC-ID, #map/U) ---
 
-// --- ПОИСК, ФИЛЬТРЫ, ТЕМА, СМЕНЫ ---
-
-function setupSearchAndTheme() {
-    const searchInput = byId('search-input');
-    const filterDistrict = byId('filter-district');
-    const themeSelect = byId('ui-theme-select');
-    const discordLink = byId('btn-guest-discord');
-
-    if (searchInput) {
-        searchInput.addEventListener('input', () => renderCards());
-    }
-    if (filterDistrict) {
-        filterDistrict.addEventListener('change', () => {
-            safePlaySound('click');
-            renderCards();
-        });
-    }
-    if (themeSelect) {
-        themeSelect.addEventListener('change', e => {
-            safePlaySound('click');
-            document.body.setAttribute('data-theme', e.target.value);
-            safeLog(`UI Protocol shifted to ${e.target.value.toUpperCase()}`);
-        });
-    }
-    if (discordLink && typeof DISCORD_INVITE_URL !== 'undefined' && DISCORD_INVITE_URL) {
-        discordLink.href = DISCORD_INVITE_URL;
+function osSetRouteHash(route, param = '') {
+    const next = param ? `#${route}/${encodeURIComponent(param)}` : `#${route}`;
+    if (window.location.hash !== next) {
+        try { history.replaceState(null, '', next); } catch (_) {}
     }
 }
 
-function setupClockControls() {
-    const btnClock = byId('btn-clock');
-    if (!btnClock) return;
+function osHandleHashRoute() {
+    const raw = String(window.location.hash || '').replace(/^#\/?/, '').trim();
+    if (!raw) return;
+    const slash = raw.indexOf('/');
+    const route = (slash === -1 ? raw : raw.slice(0, slash)).toLowerCase();
+    const param = slash === -1 ? '' : decodeURIComponent(raw.slice(slash + 1)).trim();
+    const role = typeof osGetRole === 'function' ? osGetRole() : 'guest';
+    const isApproved = role === 'base' || role === 'extended' || role === 'admin';
 
-    btnClock.addEventListener('click', async () => {
-        safePlaySound('click');
-        btnClock.disabled = true;
-        const clk = await dbClockToggle();
-        btnClock.disabled = false;
-        if (clk) {
-            applyClockUI(clk);
-            safeLog(clk.state === 'in'
-                ? `CLOCKED IN — RANK: ${clk.rank} (${clk.days}D)`
-                : `CLOCKED OUT — RANK: ${clk.rank} (${clk.days}D)`);
-            await refreshOnShiftList(true);
-        } else {
-            safeLog('CLOCK EVENT FAILED', true);
-        }
-    });
-}
-
-// --- АВТОРИЗАЦИЯ, ЗАЯВКИ И АДМИН-ВКЛАДКИ ---
-
-function setupAuthControls() {
-    const doLogout = async () => {
-        safePlaySound('click');
-        await authSignOut();
-        location.reload();
-    };
-    byId('btn-logout')?.addEventListener('click', doLogout);
-    byId('btn-pending-logout')?.addEventListener('click', doLogout);
-
-    const bindOpenAuth = (id, mode) => {
-        byId(id)?.addEventListener('click', () => {
-            safePlaySound('click');
-            authOpenModal(mode);
-        });
-    };
-    bindOpenAuth('btn-guest-login', 'login');
-    bindOpenAuth('btn-header-login', 'login');
-    bindOpenAuth('btn-guest-apply', 'apply');
-    bindOpenAuth('btn-header-apply', 'apply');
-
-    byId('btn-close-auth')?.addEventListener('click', authCloseModal);
-    byId('auth-modal-backdrop')?.addEventListener('click', authCloseModal);
-    byId('auth-tab-login')?.addEventListener('click', () => { safePlaySound('click'); authSetModalTab('login'); });
-    byId('auth-tab-apply')?.addEventListener('click', () => { safePlaySound('click'); authSetModalTab('apply'); });
-
-    let authBusy = false;
-
-    const loginCallsignInput = byId('auth-login-callsign');
-    const loginInput = byId('auth-login-code');
-
-    async function handleModalLogin() {
-        if (authBusy || !loginInput || !loginCallsignInput) return;
-        const cs = loginCallsignInput.value.trim();
-        const pw = loginInput.value;
-        if (!cs || !pw) {
-            setText('auth-login-msg', '> ENTER CALLSIGN AND ACCESS CODE');
-            safePlaySound('scannerUse');
-            return;
-        }
-        authBusy = true;
-        setText('auth-login-msg', '> VALIDATING...');
-        const res = await authSignInByCode(`${cs}-${pw}`);
-        authBusy = false;
-        if (!res.ok) {
-            setText('auth-login-msg', '> ' + res.message);
-            safePlaySound('scannerUse');
-            return;
-        }
-        loginCallsignInput.value = '';
-        loginInput.value = '';
-        authCloseModal();
-        await applyAuthenticatedState(res.profile);
-        safeLog(`IDENTITY CONFIRMED: ${(res.profile.callsign || '?').toUpperCase()} [${(res.profile.role || 'base').toUpperCase()}]`);
-        safePlaySound('docOpen');
-    }
-
-    byId('auth-login-submit')?.addEventListener('click', handleModalLogin);
-    loginCallsignInput?.addEventListener('keydown', e => { if (e.key === 'Enter' && loginInput) loginInput.focus(); });
-    loginInput?.addEventListener('keydown', e => { if (e.key === 'Enter') handleModalLogin(); });
-
-    const applyCallsignInput = byId('auth-apply-callsign');
-    const applyPass1 = byId('auth-apply-password');
-    const applyPass2 = byId('auth-apply-password2');
-
-    async function handleModalApply() {
-        if (authBusy || !applyCallsignInput || !applyPass1 || !applyPass2) return;
-        authBusy = true;
-        setText('auth-apply-msg', '> CREATING APPLICATION ACCOUNT...');
-        const res = await authSignUp(applyCallsignInput.value, applyPass1.value, applyPass2.value);
-        authBusy = false;
-        if (!res.ok) {
-            setText('auth-apply-msg', '> ' + res.message);
-            safePlaySound('scannerUse');
-            return;
-        }
-        applyCallsignInput.value = '';
-        applyPass1.value = '';
-        applyPass2.value = '';
-        authCloseModal();
-        await applyAuthenticatedState(res.profile);
-        safeLog(`APPLICATION ACCOUNT CREATED: ${(res.profile.callsign || '?').toUpperCase()} [PENDING]`);
-        if (typeof wizOpen === 'function') wizOpen({ forApplication: true });
-    }
-
-    byId('auth-apply-submit')?.addEventListener('click', handleModalApply);
-    applyPass2?.addEventListener('keydown', e => { if (e.key === 'Enter') handleModalApply(); });
-
-    byId('btn-pending-edit')?.addEventListener('click', () => {
-        safePlaySound('click');
-        if (typeof wizOpen === 'function') wizOpen({ forApplication: true });
-    });
-
-    const btnPendingRefresh = byId('btn-pending-refresh');
-    btnPendingRefresh?.addEventListener('click', async () => {
-        safePlaySound('click');
-        btnPendingRefresh.disabled = true;
-        btnPendingRefresh.innerText = '[ CHECKING... ]';
-        const fresh = await authFetchProfile();
-        btnPendingRefresh.disabled = false;
-        btnPendingRefresh.innerText = '[ CHECK STATUS ]';
-        if (fresh) {
-            await applyAuthenticatedState(fresh);
-            safeLog(fresh.role === 'pending'
-                ? 'STATUS: STILL PENDING MODERATION'
-                : `CLEARANCE UPDATED: ${fresh.role.toUpperCase()}`);
-        }
-    });
-
-    byId('btn-open-admin')?.addEventListener('click', () => {
-        if (authProfile && authProfile.role === 'admin') authOpenAdmin();
-        else safePlaySound('scannerUse');
-    });
-    byId('btn-close-admin')?.addEventListener('click', authCloseAdmin);
-
-    const btnQueue = byId('btn-admin-queue');
-    const btnRegistry = byId('btn-admin-registry');
-    const setAdminTab = showQueue => {
-        byId('admin-queue-list')?.classList.toggle('hidden', !showQueue);
-        byId('admin-list')?.classList.toggle('hidden', showQueue);
-        const toggleTabStyle = (btn, active) => {
-            if (!btn) return;
-            btn.classList.toggle('theme-text', active);
-            btn.classList.toggle('theme-border', active);
-            btn.classList.toggle('text-gray-500', !active);
-            btn.classList.toggle('border-gray-800', !active);
-        };
-        toggleTabStyle(btnQueue, showQueue);
-        toggleTabStyle(btnRegistry, !showQueue);
-    };
-    btnQueue?.addEventListener('click', () => { safePlaySound('click'); setAdminTab(true); });
-    btnRegistry?.addEventListener('click', () => { safePlaySound('click'); setAdminTab(false); });
-    if (typeof dbBindAdmin === 'function') dbBindAdmin();
-}
-
-// --- КЛЮЧ-КАРТА И ЭКРАН ЗАГРУЗКИ ---
-
-async function runBootAuth(bootText) {
-    if (typeof AUTH_ON !== 'undefined' && AUTH_ON) {
-        const sess = await authGetSession();
-        if (sess && !authProfile) authProfile = await authFetchProfile();
-        if (!authProfile) authProfile = authGuestProfile();
-        await applyAuthenticatedState(authProfile);
-
-        const idLine = document.createElement('div');
-        idLine.className = 'theme-text text-xs md:text-sm font-mono-custom opacity-80 w-full';
-        idLine.innerText = authProfile.role === 'guest'
-            ? '> PUBLIC TERMINAL MODE [ROLE: GUEST]'
-            : `> IDENTITY CONFIRMED: ${(authProfile.callsign || 'unknown').toUpperCase()} [ROLE: ${(authProfile.role || 'base').toUpperCase()}]`;
-        bootText.appendChild(idLine);
-        await new Promise(r => setTimeout(r, 400));
-    } else {
-        safeLog('AUTH OFFLINE: POCKETBASE NOT CONFIGURED', true);
+    if (route === 'dossiers' && isApproved) {
+        if (param && typeof openDossierWindow === 'function') openDossierWindow(param);
+        else if (typeof openDossiersApp === 'function') openDossiersApp();
+    } else if (route === 'archives' && isApproved) {
+        if (param && typeof openLoreDocWindow === 'function') openLoreDocWindow(param);
+        else if (typeof openArchivesApp === 'function') openArchivesApp();
+    } else if (route === 'map') {
+        if (typeof openMapApp === 'function') openMapApp(param);
+    } else if (route === 'hr' && role !== 'guest') {
+        if (typeof openHrApp === 'function') openHrApp();
+    } else if (route === 'admin' && role === 'admin') {
+        if (typeof openAdminApp === 'function') openAdminApp();
     }
 }
 
-async function runBootEpilogue(bootScreen, bootText, skipBtn, mainUi, didSkip) {
-    bootScreen.classList.remove('power-failure', 'emergency-state');
-    if (didSkip) {
-        stopSound(sfx.typing);
-        bootText.innerHTML = '';
+// --- LOCK SCREEN & SPLASH ---
 
-        const override = document.createElement('div');
-        override.className = 'theme-text font-bold uppercase tracking-widest my-3 text-sm md:text-base font-mono-custom glitch-text border-b border-gray-800 pb-2 w-full';
-        override.setAttribute('data-val', '> OVERRIDE ACCEPTED. WELCOME.');
-        override.innerText = '> OVERRIDE ACCEPTED. WELCOME.';
-        bootText.appendChild(override);
-
-        const granted = document.createElement('div');
-        granted.className = 'theme-text text-xs md:text-sm font-mono-custom opacity-80 w-full';
-        granted.innerText = '> ACCESS GRANTED.';
-        bootText.appendChild(granted);
-
-        scrambleText([override]);
-    }
-    if (skipBtn) skipBtn.classList.add('hidden');
-
-    sfx.ambient.play().catch(() => {});
-
-    await new Promise(r => setTimeout(r, 1500));
-    bootScreen.style.opacity = '0';
-    bootScreen.style.pointerEvents = 'none';
-
-    setTimeout(() => {
-        bootScreen.style.display = 'none';
-        mainUi.classList.remove('hidden');
-
-        if (typeof fadeOutSound === 'function') fadeOutSound(sfx.terminalStart, 3000);
-
-        setTimeout(() => {
-            mainUi.style.opacity = '1';
-            renderCards();
-            initGlobalSounds();
-            scrambleText(document.querySelectorAll('#main-ui .glitch-text'));
-        }, 50);
-    }, 500);
-}
-
-async function unlockTerminal() {
-    const bootScreen = byId('boot-screen');
-    const bootText = byId('boot-text');
-    const skipBtn = byId('btn-skip-boot');
+function lockWorkstation() {
+    osToggleStartMenu(false);
+    bootFinished = false;
     const mainUi = byId('main-ui');
-    if (!bootScreen || !bootText || !mainUi) return;
-
-    let bootSkipped = false;
-    let bootWaiters = [];
-    const bootWait = ms => new Promise(resolve => {
-        if (bootSkipped) { resolve(); return; }
-        const timer = setTimeout(resolve, ms);
-        bootWaiters.push(() => { clearTimeout(timer); resolve(); });
-    });
-    const skipBoot = () => {
-        if (bootSkipped) return;
-        bootSkipped = true;
-        bootWaiters.forEach(w => w());
-        bootWaiters = [];
-    };
-
-    if (skipBtn) {
-        skipBtn.classList.remove('hidden');
-        skipBtn.addEventListener('click', () => { safePlaySound('click'); skipBoot(); });
+    const initScreen = byId('init-screen');
+    if (mainUi) {
+        mainUi.classList.add('opacity-0');
+        setTimeout(() => mainUi.classList.add('hidden'), 260);
     }
-
-    if (typeof dataReady !== 'undefined') await dataReady;
-    if (typeof populateDistricts === 'function') populateDistricts();
-    await runBootAuth(bootText);
-
-    const finish = didSkip => runBootEpilogue(bootScreen, bootText, skipBtn, mainUi, didSkip);
-
-    const fastLines = [
-        '> HANDSHAKE PROTOCOL INITIATED...',
-        '> KERNEL LOADED. ALLOCATING MEMORY...',
-        '> READING VANGUARD ID...',
-        '> VALIDATING CRYPTOGRAPHIC HASH...',
-        '> BYPASSING SECURITY SECTOR 0x0A...',
-        '> ESTABLISHING SECURE CONNECTION...'
-    ];
-
-    for (const line of fastLines) {
-        if (bootSkipped) return finish(true);
-        await typeLine(bootText, line, 20, 'text-gray-500 opacity-60 text-[10px] md:text-xs font-mono-custom w-full', () => bootSkipped);
-        await bootWait(200);
+    if (initScreen) {
+        initScreen.classList.remove('hidden');
+        requestAnimationFrame(() => initScreen.classList.remove('opacity-0'));
     }
-    if (bootSkipped) return finish(true);
-
-    // Фаза отключения питания
-    await bootWait(400);
-    if (bootSkipped) return finish(true);
-    bootScreen.classList.add('power-failure');
-    safePlaySound('click');
-
-    await bootWait(800);
-    bootScreen.classList.remove('power-failure');
-    bootText.innerHTML = '';
-    if (bootSkipped) return finish(true);
-
-    // Фаза фальшивой тревоги (редкий эффект ~15%)
-    if (Math.random() >= 0.15) {
-        bootScreen.classList.remove('emergency-state');
-        bootText.innerHTML = '';
-    } else {
-        bootScreen.classList.add('emergency-state');
-    }
-    safePlaySound('scannerUse');
-
-    const warning = document.createElement('div');
-    warning.className = 'text-red-500 font-bold uppercase tracking-widest my-3 text-sm font-mono-custom border-l-2 border-red-600 pl-3';
-    warning.innerHTML = "CRITICAL WARNING<br><span class='text-[10px] text-red-400 opacity-80'>UNAUTHORIZED ACCESS DETECTED</span>";
-    bootText.appendChild(warning);
-
-    await bootWait(1200);
-    if (bootSkipped) return finish(true);
-
-    const countdown = document.createElement('div');
-    countdown.className = 'text-red-500 font-bold text-xs font-mono-custom mt-2';
-    bootText.appendChild(countdown);
-
-    for (let i = 3; i > 0; i--) {
-        if (bootSkipped) return finish(true);
-        countdown.innerText = `> INITIATING PURGE PROTOCOL IN ${i}...`;
-        safePlaySound('click');
-        await bootWait(1000);
-    }
-    if (bootSkipped) return finish(true);
-
-    // Фаза перехвата управления
-    bootScreen.classList.remove('emergency-state');
-    bootText.innerHTML = '';
-
-    const override = document.createElement('div');
-    override.className = 'theme-text font-bold uppercase tracking-widest my-3 text-sm md:text-base font-mono-custom glitch-text border-b border-gray-800 pb-2 w-full';
-    override.setAttribute('data-val', '> OVERRIDE ACCEPTED. WELCOME.');
-    override.innerText = '> OVERRIDE ACCEPTED. WELCOME.';
-    bootText.appendChild(override);
-
-    scrambleText([override]);
-    await bootWait(1000);
-    if (bootSkipped) return finish(true);
-
-    const finalLines = [
-        '> DECRYPTING VANGUARD PROTOCOLS...',
-        '> SYNCING DATABANKS WITH COMMONWEALTH SERVERS...',
-        '> ALL MODULES ONLINE.',
-        '> ACCESS GRANTED.'
-    ];
-
-    for (const line of finalLines) {
-        if (bootSkipped) return finish(true);
-        await typeLine(bootText, line, 30, 'theme-text text-xs md:text-sm font-mono-custom opacity-80 w-full', () => bootSkipped);
-        await bootWait(300);
-    }
-
-    await finish(false);
 }
 
-function setupKeycardAndBoot() {
+function enterDesktop() {
+    if (bootFinished) return;
+    bootFinished = true;
+    bootTimers.forEach(t => clearTimeout(t));
+    bootTimers = [];
+
     const initScreen = byId('init-screen');
     const bootScreen = byId('boot-screen');
-    const idCard = byId('id-card');
-    const idSlot = byId('id-slot');
-    const slotLed = byId('slot-led');
+    const mainUi = byId('main-ui');
 
-    function triggerCRTFlash() {
-        if (initScreen) initScreen.style.display = 'none';
-        if (!bootScreen) return;
-
-        bootScreen.style.display = 'flex';
-        bootScreen.style.opacity = '1';
-        bootScreen.innerHTML = '<div id="boot-text" class="font-mono-custom text-sm w-full max-w-3xl px-6 flex flex-col gap-1 items-start"></div>' +
-            '<button id="btn-skip-boot" class="absolute bottom-8 right-8 text-gray-600 hover:theme-text font-mono-custom text-xs tracking-widest ui-element transition-colors">[ SKIP ]</button>';
-
-        document.body.classList.add('terminal-active');
-        setTimeout(() => unlockTerminal(), 500);
+    if (initScreen) initScreen.classList.add('hidden');
+    if (bootScreen) {
+        bootScreen.classList.add('opacity-0');
+        setTimeout(() => bootScreen.classList.add('hidden'), 240);
     }
-
-    function processIdCard() {
-        if (!idCard || idCard.style.display === 'none') return;
-
-        idCard.style.display = 'none';
-        safePlaySound('keycardUse');
-        safePlaySound('terminalStart');
-
-        if (slotLed) {
-            slotLed.classList.remove('idle');
-            slotLed.classList.add('granted');
-        }
-        if (idSlot) {
-            idSlot.innerHTML = '<span class="theme-text font-mono-custom text-sm font-bold tracking-widest shadow-[0_0_10px_rgba(16,185,129,0.8)] px-4 py-2 bg-emerald-900/20 border theme-border">[ ID VERIFIED ]</span>';
-        }
-        setTimeout(triggerCRTFlash, 800);
+    if (mainUi) {
+        mainUi.classList.remove('hidden');
+        mainUi.classList.add('is-entering');
+        requestAnimationFrame(() => mainUi.classList.remove('opacity-0'));
+        setTimeout(() => mainUi.classList.remove('is-entering'), 500);
     }
-
-    if (!idCard || !idSlot) return;
-
-    idCard.addEventListener('dragstart', e => {
-        safePlaySound('pickItem');
-        e.dataTransfer.setData('text/plain', 'vanguard-id');
-        e.dataTransfer.effectAllowed = 'move';
-
-        const clone = idCard.cloneNode(true);
-        clone.classList.add('dragged-clone');
-        clone.style.position = 'absolute';
-        clone.style.top = '-9999px';
-        clone.style.opacity = '1';
-        document.body.appendChild(clone);
-
-        const rect = idCard.getBoundingClientRect();
-        e.dataTransfer.setDragImage(clone, e.clientX - rect.left, e.clientY - rect.top);
-
-        setTimeout(() => {
-            document.body.removeChild(clone);
-            idCard.style.opacity = '0.2';
-        }, 0);
-    });
-
-    idCard.addEventListener('dragend', () => { idCard.style.opacity = '1'; });
-
-    idSlot.addEventListener('dragover', e => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        idSlot.classList.add('drag-over');
-    });
-    idSlot.addEventListener('dragleave', () => { idSlot.classList.remove('drag-over'); });
-    idSlot.addEventListener('drop', e => {
-        e.preventDefault();
-        idSlot.classList.remove('drag-over');
-        if (e.dataTransfer.getData('text/plain') === 'vanguard-id') processIdCard();
-    });
-
-    idCard.addEventListener('click', processIdCard);
-    idCard.addEventListener('touchstart', processIdCard, { passive: true });
+    osHandleHashRoute();
 }
 
-// --- МОБИЛЬНОЕ МЕНЮ ---
+function startSplashSequence() {
+    const initScreen = byId('init-screen');
+    const bootScreen = byId('boot-screen');
+    const bootText = byId('boot-text');
 
-function setupMobileMenu() {
-    const mobileMenuBtn = byId('mobile-menu-toggle');
-    const dossierGridContainer = document.querySelector('main > div.flex-1');
-    if (!mobileMenuBtn) return;
+    safePlaySound('terminalStart');
+    if (initScreen) {
+        initScreen.classList.add('opacity-0');
+        setTimeout(() => initScreen.classList.add('hidden'), 240);
+    }
+    if (bootScreen) {
+        bootScreen.classList.remove('hidden');
+        requestAnimationFrame(() => bootScreen.classList.remove('opacity-0'));
+    }
 
-    const overlayClasses = ['visible-mobile', 'fixed', 'inset-0', 'bg-black/95', 'backdrop-blur-sm', 'z-[90]', 'p-6', 'justify-center', 'items-center'];
+    const roleLabel = (authProfile && authProfile.role ? authProfile.role : 'guest').toUpperCase();
+    const lines = [
+        'Loading workstation services...',
+        `Session clearance: ${roleLabel}`,
+        'Ready.'
+    ];
+    if (bootText) bootText.innerHTML = '';
 
-    mobileMenuBtn.addEventListener('click', () => {
+    lines.forEach((line, idx) => {
+        bootTimers.push(setTimeout(() => {
+            if (!bootText) return;
+            const div = document.createElement('div');
+            div.textContent = line;
+            bootText.appendChild(div);
+        }, idx * 280));
+    });
+
+    bootTimers.push(setTimeout(enterDesktop, 1200));
+}
+
+// --- EVENTS ---
+
+function bindOsEvents() {
+    byId('btn-unlock-os')?.addEventListener('click', startSplashSequence);
+    byId('boot-screen')?.addEventListener('click', enterDesktop);
+    byId('boot-screen')?.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') enterDesktop();
+    });
+
+    byId('btn-cmdk-open')?.addEventListener('click', () => osOpenCmdk());
+    byId('btn-mobile-search')?.addEventListener('click', () => osOpenCmdk());
+    byId('os-cmdk-close')?.addEventListener('click', () => osCloseCmdk());
+    byId('os-cmdk-backdrop')?.addEventListener('click', e => {
+        if (e.target.id === 'os-cmdk-backdrop') osCloseCmdk();
+    });
+    byId('os-cmdk-input')?.addEventListener('input', e => {
+        cmdkIndex = 0;
+        cmdkItems = osBuildCmdkItems(e.target.value);
+        osRenderCmdkList();
+    });
+    byId('os-cmdk-input')?.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            cmdkIndex += 1;
+            osRenderCmdkList();
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            cmdkIndex -= 1;
+            osRenderCmdkList();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const item = cmdkItems[cmdkIndex];
+            osCloseCmdk();
+            if (item && typeof item.run === 'function') item.run();
+        }
+    });
+
+    byId('os-lb-close')?.addEventListener('click', () => osCloseLightbox());
+    byId('os-lightbox')?.addEventListener('click', e => {
+        if (e.target.id === 'os-lightbox') osCloseLightbox();
+    });
+    document.addEventListener('click', e => {
+        const refBtn = e.target.closest('.doc-ref');
+        if (refBtn && !refBtn.closest('[contenteditable="true"]')) {
+            const code = refBtn.getAttribute('data-ref');
+            if (!code) return;
+            if (Array.isArray(dossiers) && dossiers.some(d => d.id === code) && typeof openDossierWindow === 'function') {
+                openDossierWindow(code);
+            } else if (Array.isArray(lore_chapters) && lore_chapters.some(l => l.id === code) && typeof openLoreDocWindow === 'function') {
+                openLoreDocWindow(code);
+            }
+            return;
+        }
+        const img = e.target.closest('img.dos-inline-img');
+        if (img && img.src && !img.closest('[contenteditable="true"]')) {
+            osOpenLightbox(img.src, img.alt || '');
+        }
+    });
+
+    byId('btn-lock-login')?.addEventListener('click', () => authOpenModal('login'));
+    byId('btn-lock-apply')?.addEventListener('click', () => authOpenModal('apply'));
+    byId('btn-header-login')?.addEventListener('click', () => { osToggleStartMenu(false); authOpenModal('login'); });
+    byId('btn-header-apply')?.addEventListener('click', () => authOpenModal('apply'));
+    byId('btn-close-auth')?.addEventListener('click', () => authCloseModal());
+    byId('auth-tab-login')?.addEventListener('click', () => authSetModalTab('login'));
+    byId('auth-tab-apply')?.addEventListener('click', () => authSetModalTab('apply'));
+
+    byId('btn-start-menu')?.addEventListener('click', e => {
+        e.stopPropagation();
+        safePlaySound('palette');
+        osToggleStartMenu();
+    });
+
+    byId('btn-start-lock')?.addEventListener('click', lockWorkstation);
+
+    document.addEventListener('click', e => {
+        const menu = byId('os-start-menu');
+        if (menu && !menu.classList.contains('hidden') && !e.target.closest('#os-start-menu') && !e.target.closest('#btn-start-menu')) {
+            osToggleStartMenu(false);
+        }
+    });
+
+    byId('btn-clock')?.addEventListener('click', handleClockToggle);
+    byId('btn-widget-clock')?.addEventListener('click', handleClockToggle);
+    byId('btn-mobile-clock')?.addEventListener('click', handleClockToggle);
+
+    byId('btn-mute')?.addEventListener('click', () => {
+        osPrefs.muted = !osPrefs.muted;
+        osSavePrefs();
+        if (!osPrefs.muted) safePlaySound('toggle');
+    });
+
+    byId('btn-mobile-home')?.addEventListener('click', () => {
+        wmMinimizeAll();
         safePlaySound('click');
-        const aside = document.querySelector('aside');
-        if (!aside) return;
+    });
+    byId('btn-mobile-tasks')?.addEventListener('click', () => {
+        wmCycleMobileTask();
+        safePlaySound('click');
+    });
+    byId('btn-mobile-settings')?.addEventListener('click', () => openSettingsApp());
 
-        if (aside.classList.contains('hidden-mobile')) {
-            aside.classList.remove('hidden', 'hidden-mobile');
-            aside.classList.add(...overlayClasses);
-            mobileMenuBtn.innerText = '[ CLOSE ]';
-            mobileMenuBtn.classList.add('text-red-500');
-            if (dossierGridContainer) dossierGridContainer.style.display = 'none';
-        } else {
-            aside.classList.remove(...overlayClasses);
-            aside.classList.add('hidden', 'hidden-mobile');
-            mobileMenuBtn.innerText = '[ MENU ]';
-            mobileMenuBtn.classList.remove('text-red-500');
-            if (dossierGridContainer) dossierGridContainer.style.display = 'block';
+    byId('btn-logout')?.addEventListener('click', async () => {
+        osToggleStartMenu(false);
+        wmCloseAll();
+        await authSignOut();
+        await applyAuthenticatedState(authGuestProfile());
+    });
+
+    byId('auth-panel-login')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const callsign = getVal('auth-login-callsign');
+        const password = getVal('auth-login-password');
+        setText('auth-login-msg', 'VERIFYING...');
+        const res = await authSignInByCode(`${callsign}-${password}`);
+        if (!res.ok) {
+            safePlaySound('error');
+            setText('auth-login-msg', res.message || 'ACCESS DENIED');
+            return;
+        }
+        safePlaySound('keycardUse');
+        authCloseModal();
+        await applyAuthenticatedState(res.profile);
+        if (!bootFinished) startSplashSequence();
+    });
+
+    byId('auth-panel-apply')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const callsign = getVal('auth-apply-callsign');
+        const pass = getVal('auth-apply-password');
+        const confirm = getVal('auth-apply-confirm');
+        setText('auth-apply-msg', 'SUBMITTING APPLICATION...');
+        const res = await authSignUp(callsign, pass, confirm);
+        if (!res.ok) {
+            setText('auth-apply-msg', res.message || 'APPLICATION FAILED');
+            return;
+        }
+        authCloseModal();
+        await applyAuthenticatedState(res.profile);
+        if (!bootFinished) startSplashSequence();
+    });
+
+    window.addEventListener('hashchange', () => {
+        if (bootFinished) osHandleHashRoute();
+    });
+
+    document.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            if (!bootFinished) return;
+            const bd = byId('os-cmdk-backdrop');
+            if (bd && !bd.classList.contains('hidden')) osCloseCmdk();
+            else osOpenCmdk();
+            return;
+        }
+        if (e.key !== 'Escape') return;
+        const lb = byId('os-lightbox');
+        if (lb && !lb.classList.contains('hidden')) {
+            osCloseLightbox();
+            return;
+        }
+        const cmdk = byId('os-cmdk-backdrop');
+        if (cmdk && !cmdk.classList.contains('hidden')) {
+            osCloseCmdk();
+            return;
+        }
+        const authModal = byId('auth-modal');
+        if (authModal && !authModal.classList.contains('hidden')) {
+            authCloseModal();
+            return;
+        }
+        const menu = byId('os-start-menu');
+        if (menu && !menu.classList.contains('hidden')) {
+            osToggleStartMenu(false);
+            return;
+        }
+        if (typeof wmFocusedId !== 'undefined' && wmFocusedId && typeof wmClose === 'function') {
+            wmClose(wmFocusedId);
         }
     });
 }
 
-// --- ИНИЦИАЛИЗАЦИЯ ---
+// --- BOOTSTRAP ---
 
-setupEscapeHandler();
+document.addEventListener('DOMContentLoaded', async () => {
+    osLoadPrefs();
+    startSystemClocks();
+    bindOsEvents();
+    osRenderDesktopAndStart();
 
-document.addEventListener('DOMContentLoaded', () => {
-    try { buildMap(); } catch (_) {}
-    try { setupMapControls(); } catch (_) {}
-    try { setupArchiveControls(); } catch (_) {}
-    try { setupWizardControls(); } catch (_) {}
+    if (typeof authInitKeycard === 'function') {
+        authInitKeycard();
+    }
 
-    setupSearchAndTheme();
-    if (typeof authInitKeycard === 'function') authInitKeycard();
-    setupClockControls();
-    setupAuthControls();
-    setupKeycardAndBoot();
-    setupMobileMenu();
+    // Apply cached session immediately so UI does not flash guest mode while server responds
+    if (typeof authClient !== 'undefined' && authClient && authClient.authStore && authClient.authStore.isValid && authClient.authStore.model) {
+        const cached = authClient.authStore.model;
+        authProfile = {
+            id: cached.id,
+            callsign: cached.callsign || cached.username || 'OPERATIVE',
+            role: cached.role || 'base'
+        };
+        authUpdateBadge(authProfile);
+        osRenderDesktopAndStart();
+    }
+
+    let profile = authGuestProfile();
+    if (typeof authFetchProfile === 'function') {
+        try {
+            profile = await authFetchProfile();
+        } catch (_) {
+            profile = authGuestProfile();
+        }
+    }
+    await applyAuthenticatedState(profile);
 });

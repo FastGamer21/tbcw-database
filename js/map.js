@@ -1,80 +1,197 @@
-// --- TBCW CITY MAP MODULE ---
+// --- TBCW OS: INTERACTIVE CITY MAP WITH TWO-WAY ARCHIVE & DOSSIER LINKS ---
 
-function expandNodes(nodeNames, padding) {
-    return nodeNames.map(name => {
-        const [x, y] = nodes[name];
-        const dx = x - 500; const dy = y - 500;
-        const dist = Math.sqrt(dx*dx + dy*dy);
-        const ratio = (dist + padding) / dist;
-        return [500 + dx * ratio, 500 + dy * ratio];
+function mapNormalizeDistrictQuery(raw) {
+    if (!raw || typeof districtDefinitions === 'undefined') return null;
+    const str = String(raw).trim().toUpperCase();
+    // Exact letter match (e.g. "K", "D")
+    const byLetter = districtDefinitions.find(d => d.id === str);
+    if (byLetter) return byLetter.id;
+    // Match "SECTOR K" or "DISTRICT 21" or number "21"
+    const numMatch = str.match(/\b(\d{1,2})\b/);
+    if (numMatch) {
+        const num = Number(numMatch[1]);
+        const byNum = districtDefinitions.find(d => d.num === num);
+        if (byNum) return byNum.id;
+    }
+    const letterMatch = str.match(/(?:SECTOR|NEST|DISTRICT)\s+([A-Y])\b/);
+    if (letterMatch) return letterMatch[1];
+    return null;
+}
+
+function mapGetDistrictData(districtId) {
+    const def = (typeof districtDefinitions !== 'undefined')
+        ? districtDefinitions.find(d => d.id === districtId)
+        : null;
+    if (!def) return { def: null, operatives: [], docs: [] };
+
+    const allDossiers = Array.isArray(dossiers) ? dossiers : [];
+    const allDocs = Array.isArray(lore_chapters) ? lore_chapters : [];
+
+    const operatives = allDossiers.filter(d => {
+        const norm = mapNormalizeDistrictQuery(d.district);
+        return norm === def.id;
     });
-}
 
-function calculateCentroid(pts) {
-    let x = 0, y = 0;
-    pts.forEach(p => { x += p[0]; y += p[1]; });
-    return [x / pts.length, y / pts.length];
-}
-
-function buildMap() {
-    if(typeof nodes === 'undefined') return;
-    
-    const outskirtsPts = expandNodes(baseOuterNodeNames, 40);
-    const outskirtsPath = "M " + outskirtsPts.map(p => p.join(',')).join(' L ') + " Z";
-    const mapOutskirts = document.getElementById('map-outskirts');
-    if(mapOutskirts) mapOutskirts.innerHTML = `<path d="${outskirtsPath}" fill="rgba(30, 5, 5, 0.7)" stroke="rgba(220, 20, 20, 0.2)" stroke-width="2" stroke-dasharray="10,5"/><text x="180" y="200" fill="rgba(220, 20, 20, 0.3)" font-family="Oswald" font-size="28" transform="rotate(-45 180,200)" font-weight="bold" letter-spacing="10">THE OUTSKIRTS</text><text x="1000" y="200" fill="rgba(220, 20, 20, 0.3)" font-family="Oswald" font-size="28" transform="rotate(45 1000,200)" font-weight="bold" letter-spacing="10">THE OUTSKIRTS</text>`;
-
-    const railsPts = expandNodes(baseOuterNodeNames, 100);
-    const railsPath = "M " + railsPts.map(p => p.join(',')).join(' L ') + " Z";
-    const mapRails = document.getElementById('map-rails');
-    if(mapRails) mapRails.innerHTML = `<path d="${railsPath}" fill="none" stroke="rgba(220,20,20,0.2)" stroke-width="4"/><path d="${railsPath}" fill="none" stroke="rgba(220,20,20,0.8)" stroke-width="14" stroke-dasharray="4, 20"/>`;
-
-    const cityPts = baseOuterNodeNames.map(n => nodes[n]);
-    const cityPath = "M " + cityPts.map(p => p.join(',')).join(' L ') + " Z";
-    let districtsSvg = `<path d="${cityPath}" fill="#0a0303" />`;
-
-    districtDefinitions.forEach(dist => {
-        const pts = dist.nodes.map(n => nodes[n]);
-        const pathStr = "M " + pts.map(p => p.join(',')).join(' L ') + " Z";
-        const centroid = calculateCentroid(pts);
-        const hasBranch = activeBranches.includes(dist.id);
-        
-        districtsSvg += `<g class="district-group"><path class="district-path" d="${pathStr}" /><text class="district-label-letter" x="${centroid[0]}" y="${centroid[1] + 5}">${dist.id}</text><text class="district-label-num" x="${centroid[0]}" y="${centroid[1] + 20}">DISTRICT ${dist.num}</text>${hasBranch ? `<g transform="translate(${centroid[0]-25}, ${centroid[1]-55}) scale(1.8)"><g class="branch-flag"><polygon points="0,0 14,9 0,18" fill="#000000"/><polygon points="28,0 14,9 28,18" fill="#000000"/><polygon points="0,0 28,0 14,9" fill="#ffffff"/><polygon points="0,18 28,18 14,9" fill="#ffffff"/><line x1="0" y1="0" x2="28" y2="18" stroke="#1d4ed8" stroke-width="2"/><line x1="0" y1="18" x2="28" y2="0" stroke="#1d4ed8" stroke-width="2"/><line x1="14" y1="0" x2="14" y2="18" stroke="#eab308" stroke-width="3"/><line x1="0" y1="9" x2="28" y2="9" stroke="#eab308" stroke-width="3"/><rect x="0" y="0" width="28" height="18" fill="none" stroke="#fff" stroke-width="0.5"/></g></g>` : ''}</g>`;
+    const docs = allDocs.filter(doc => {
+        const dists = Array.isArray(doc.districts) ? doc.districts : [];
+        return dists.some(item => mapNormalizeDistrictQuery(item) === def.id);
     });
-    
-    const mapContainer = document.getElementById('map-districts');
-    if (mapContainer) {
-        mapContainer.innerHTML = districtsSvg;
-        document.querySelectorAll('.district-group').forEach(g => g.addEventListener('mouseenter', () => playSound(sfx.mapHover)));
-    }
+
+    return { def, operatives, docs };
 }
 
-// Управление модальным окном карты
-function setupMapControls() {
-    const mapModal = document.getElementById('map-modal');
-    const svgContainer = document.getElementById('svg-container');
+function mountMapWindow(focusDistrictQuery = '') {
+    const branches = (typeof activeBranches !== 'undefined' && Array.isArray(activeBranches)) ? activeBranches : [];
+    let selectedId = mapNormalizeDistrictQuery(focusDistrictQuery) || branches[0] || 'K';
 
-    if(document.getElementById('btn-open-map')) {
-        document.getElementById('btn-open-map').addEventListener('click', () => {
-            playSound(sfx.click);
-            addSystemLog('City Map radar activated');
-            mapModal.classList.remove('hidden');
-            
-            setTimeout(() => { 
-                mapModal.classList.remove('opacity-0');
-                svgContainer.classList.remove('opacity-0');
-                playSound(sfx.mapOpen);
-                svgContainer.classList.add('window-open-active');
-            }, 10);
-        });
-    }
+    if (typeof osSetRouteHash === 'function') osSetRouteHash('map', selectedId);
 
-    if(document.getElementById('btn-close-map')) {
-        document.getElementById('btn-close-map').addEventListener('click', () => {
-            playSound(sfx.click);
-            mapModal.classList.add('opacity-0');
-            svgContainer.classList.remove('window-open-active');
-            setTimeout(() => { mapModal.classList.add('hidden'); }, 300);
-        });
-    }
+    wmOpen({
+        id: 'app-map',
+        code: 'MAP-03',
+        title: 'City Map',
+        width: 860,
+        height: 580,
+        flush: true,
+        contentHtml: `
+            <div class="map-split">
+                <div class="map-canvas-pane">
+                    <div class="map-legend">
+                        <span><i class="map-dot is-branch"></i>Active branch</span>
+                        <span><i class="map-dot is-has-data"></i>Has records</span>
+                        <span>Click any sector to inspect</span>
+                    </div>
+                    <div id="os-map-svg-wrap" class="map-svg-wrap"></div>
+                </div>
+                <aside class="map-inspector" id="os-map-inspector"></aside>
+            </div>
+        `,
+        onMount: body => {
+            const svgWrap = body.querySelector('#os-map-svg-wrap');
+            const inspector = body.querySelector('#os-map-inspector');
+
+            const renderSvg = () => {
+                if (typeof districtDefinitions === 'undefined' || typeof nodes === 'undefined') {
+                    svgWrap.innerHTML = '<div style="padding:20px;color:var(--ink-muted);">Map topology unavailable.</div>';
+                    return;
+                }
+
+                const shapes = districtDefinitions.map(d => {
+                    const pts = (d.nodes || []).map(k => nodes[k]).filter(Boolean);
+                    if (!pts.length) return '';
+                    const pointsAttr = pts.map(p => `${p[0]},${p[1]}`).join(' ');
+                    const cx = Math.round(pts.reduce((s, p) => s + p[0], 0) / pts.length);
+                    const cy = Math.round(pts.reduce((s, p) => s + p[1], 0) / pts.length);
+
+                    const info = mapGetDistrictData(d.id);
+                    const total = info.operatives.length + info.docs.length;
+                    const isBranch = branches.includes(d.id);
+                    const isSel = d.id === selectedId;
+
+                    const cls = [
+                        'map-poly',
+                        isBranch ? 'is-branch' : '',
+                        total > 0 ? 'has-data' : '',
+                        isSel ? 'is-selected' : ''
+                    ].filter(Boolean).join(' ');
+
+                    const badgeSvg = total > 0
+                        ? `<g class="map-count-badge" transform="translate(${cx + 18}, ${cy - 18})">
+                             <circle r="12" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.5"></circle>
+                             <text text-anchor="middle" dominant-baseline="central" font-size="11" font-family="var(--font-mono)" fill="var(--accent)">${total}</text>
+                           </g>`
+                        : '';
+
+                    return `
+                        <g class="map-sector-group" data-sector="${d.id}">
+                            <polygon class="${cls}" points="${pointsAttr}"></polygon>
+                            <text class="map-sector-id ${isSel ? 'is-selected' : ''}" x="${cx}" y="${cy - 4}">${d.id}</text>
+                            <text class="map-sector-num" x="${cx}" y="${cy + 14}">D-${String(d.num).padStart(2, '0')}</text>
+                            ${badgeSvg}
+                        </g>
+                    `;
+                }).join('');
+
+                svgWrap.innerHTML = `<svg class="map-svg" viewBox="0 0 1060 1000" xmlns="http://www.w3.org/2000/svg">${shapes}</svg>`;
+
+                svgWrap.querySelectorAll('.map-sector-group').forEach(g => {
+                    g.addEventListener('click', () => {
+                        selectedId = g.dataset.sector;
+                        safePlaySound('mapClick');
+                        renderSvg();
+                        renderInspector();
+                    });
+                });
+            };
+
+            const renderInspector = () => {
+                const { def, operatives, docs } = mapGetDistrictData(selectedId);
+                if (!def) {
+                    inspector.innerHTML = '<div style="color:var(--ink-muted);">Select a district on the map.</div>';
+                    return;
+                }
+
+                const isBranch = branches.includes(def.id);
+                const role = typeof osGetRole === 'function' ? osGetRole() : 'guest';
+                const isApproved = role === 'base' || role === 'extended' || role === 'admin';
+
+                const opsHtml = !isApproved
+                    ? '<div class="mono" style="font-size:11px;color:var(--ink-muted);">Clearance required to view operatives.</div>'
+                    : (operatives.length
+                        ? operatives.map(o => `
+                            <button type="button" class="map-item-btn" data-map-dossier="${escapeHtml(o.id)}">
+                                <span class="mono" style="color:var(--accent);">${escapeHtml(o.id)}</span>
+                                <span style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(o.name)}</span>
+                                <span class="mono" style="font-size:10px;color:var(--ink-muted);">${escapeHtml(o.grade || '')}</span>
+                            </button>
+                        `).join('')
+                        : '<div style="font-size:12px;color:var(--ink-muted);">No operatives assigned.</div>');
+
+                const docsHtml = !isApproved
+                    ? '<div class="mono" style="font-size:11px;color:var(--ink-muted);">Clearance required to view archives.</div>'
+                    : (docs.length
+                        ? docs.map(doc => `
+                            <button type="button" class="map-item-btn" data-map-lore="${escapeHtml(doc.id)}">
+                                <span class="mono" style="color:#6899d6;">${escapeHtml(doc.id)}</span>
+                                <span style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(doc.title)}</span>
+                            </button>
+                        `).join('')
+                        : '<div style="font-size:12px;color:var(--ink-muted);">No archival records linked to this district.</div>');
+
+                inspector.innerHTML = `
+                    <div class="map-insp-head">
+                        <div class="mono" style="font-size:11px;color:var(--accent);">SECTOR ${def.id} · DISTRICT ${def.num}</div>
+                        <h3 style="margin:4px 0 6px;font-size:18px;font-weight:700;">District ${def.num} (${def.id}-Corp)</h3>
+                        <span class="dos-tag" style="${isBranch ? 'border-color:var(--accent);color:var(--accent);' : ''}">
+                            ${isBranch ? 'Active Commonwealth branch' : 'Monitored territory'}
+                        </span>
+                    </div>
+
+                    <div class="map-insp-sec">
+                        <div class="os-label">Operatives (${isApproved ? operatives.length : 'locked'})</div>
+                        <div class="map-item-list">${opsHtml}</div>
+                    </div>
+
+                    <div class="map-insp-sec">
+                        <div class="os-label">Lore Archives (${isApproved ? docs.length : 'locked'})</div>
+                        <div class="map-item-list">${docsHtml}</div>
+                    </div>
+                `;
+
+                inspector.querySelectorAll('[data-map-dossier]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        if (typeof openDossierWindow === 'function') openDossierWindow(btn.dataset.mapDossier);
+                    });
+                });
+                inspector.querySelectorAll('[data-map-lore]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        if (typeof openLoreDocWindow === 'function') openLoreDocWindow(btn.dataset.mapLore);
+                    });
+                });
+            };
+
+            renderSvg();
+            renderInspector();
+        }
+    });
 }

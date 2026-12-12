@@ -1,0 +1,202 @@
+/* ==========================================================================
+   TBCW OS: Design Tokens
+   Palette: Cool matte graphite OS + muted warm kraft archival sheets
+   ========================================================================== */
+
+:root {
+  /* Cool matte graphite OS surfaces */
+  --bg-desktop: #111214;
+  --bg-surface: #16181c;
+  --bg-panel: #1c1e23;
+  --bg-elevated: #22252b;
+  --bg-hover: #282c34;
+  --bg-input: #101215;
+
+  /* Crisp 1px borders */
+  --border-subtle: #24272e;
+  --border-mid: #31353f;
+  --border-strong: #454c5b;
+
+  /* OS ink (high contrast on dark surfaces) */
+  --ink-primary: #eceef2;
+  --ink-secondary: #a5abb7;
+  --ink-muted: #767d8b;
+
+  /* Muted warm kraft paper tokens (used strictly inside document sheets) */
+  --kraft-backdrop: #0d0e11;
+  --kraft-bg: #c8bea6;
+  --kraft-edge: #b9ae94;
+  --kraft-field: #bfb59d;
+  --kraft-field-head: #b5aa91;
+  --kraft-ink: #1b1915;
+  --kraft-muted: #4a4336;
+  --kraft-rule: rgba(27, 25, 21, 0.32);
+  --kraft-rule-strong: rgba(27, 25, 21, 0.68);
+  --kraft-stamp: #8a2428;
+
+  /* Semantic status */
+  --danger: #cf4a4e;
+  --success: #399e6b;
+  --warning: #c99d3b;
+
+  /* Default single accent: Commonwealth Amber-Gold */
+  --accent: #d4a843;
+  --accent-dim: rgba(212, 168, 67, 0.13);
+  --accent-border: rgba(212, 168, 67, 0.5);
+  --accent-ink: #110e06;
+
+  /* Typography: editorial serif for archival sheets + clean sans for OS + mono for codes */
+  --font-serif: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+
+  /* Dimensions */
+  --taskbar-h: 38px;
+  --mobile-dock-h: 54px;
+  --win-head-h: 34px;
+  --radius: 2px;
+
+  /* Elevation */
+  --shadow-win: 0 6px 20px rgba(0, 0, 0, 0.44);
+  --shadow-win-active: 0 18px 44px rgba(0, 0, 0, 0.68);
+  --shadow-sheet: 0 14px 36px rgba(0, 0, 0, 0.52);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Z-index layers */
+  --z-desktop: 10;
+  --z-widget: 20;
+  --z-win-base: 100;
+  --z-taskbar: 600;
+  --z-start: 610;
+  --z-crt: 800;
+  --z-boot: 900;
+  --z-init: 950;
+  --z-modal: 1000;
+  --z-cmdk: 1050;
+  --z-lightbox: 1100;
+}
+
+[data-accent="gold"] {
+  --accent: #d4a843;
+  --accent-dim: rgba(212, 168, 67, 0.13);
+  --accent-border: rgba(212, 168, 67, 0.5);
+  --accent-ink: #110e06;
+}
+
+[data-accent="teal"] {
+  --accent: #38b5a2;
+  --accent-dim: rgba(56, 181, 162, 0.13);
+  --accent-border: rgba(56, 181, 162, 0.5);
+  --accent-ink: #071614;
+}
+
+[data-accent="crimson"] {
+  --accent: #cf4a4e;
+  --accent-dim: rgba(207, 74, 78, 0.14);
+  --accent-border: rgba(207, 74, 78, 0.52);
+  --accent-ink: #1a0708;
+}
+
+[data-accent="green"] {
+  --accent: #3ca367;
+  --accent-dim: rgba(60, 163, 103, 0.13);
+  --accent-border: rgba(60, 163, 103, 0.5);
+  --accent-ink: #06150c;
+}
+
+[data-accent="cobalt"] {
+  --accent: #5289e5;
+  --accent-dim: rgba(82, 137, 229, 0.14);
+  --accent-border: rgba(82, 137, 229, 0.52);
+  --accent-ink: #070e1c;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-desktop);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input, textarea, select, .selectable {
+  user-select: text;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+/* R-39: Consistent pointer and disabled affordances */
+a[href],
+button:not(:disabled),
+select:not(:disabled),
+summary,
+label[for],
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+[role="button"] {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* R-32: Clear keyboard focus ring across every interactive control */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
