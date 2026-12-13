@@ -21,6 +21,11 @@ function wmSyncTaskbar() {
         mobileCount.innerText = String(wmWindows.size);
     }
 
+    const mobileSheet = byId('mobile-tasks-sheet');
+    if (mobileSheet && !mobileSheet.classList.contains('hidden')) {
+        wmRenderMobileTasksSheet();
+    }
+
     if (!bar) return;
     bar.innerHTML = '';
 
@@ -147,12 +152,62 @@ function wmCloseAll() {
     Array.from(wmWindows.keys()).forEach(id => wmClose(id));
 }
 
+function wmRenderMobileTasksSheet() {
+    const list = byId('mobile-tasks-list');
+    const closeAllBtn = byId('btn-mobile-close-all');
+    if (!list) return;
+
+    if (!wmWindows.size) {
+        list.innerHTML = '<div class="os-state-box mono" style="padding:18px 12px;">No open windows.</div>';
+        if (closeAllBtn) closeAllBtn.style.display = 'none';
+        return;
+    }
+    if (closeAllBtn) closeAllBtn.style.display = '';
+
+    list.innerHTML = '';
+    wmWindows.forEach(win => {
+        const row = document.createElement('div');
+        row.className = 'mobile-task-row' + (win.id === wmFocusedId && !win.minimized ? ' is-active' : '');
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'mobile-task-open';
+        openBtn.innerHTML = `<span class="mono" style="color:var(--accent);font-size:11px;">[${escapeHtml(win.code)}]</span><span class="mobile-task-title">${escapeHtml(win.title)}</span>`;
+        openBtn.addEventListener('click', () => {
+            wmRestore(win.id);
+            wmToggleMobileTasksSheet(false);
+            safePlaySound('winMax');
+        });
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'mobile-task-close';
+        closeBtn.title = 'Close window';
+        closeBtn.setAttribute('aria-label', `Close ${win.title}`);
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', () => {
+            safePlaySound('winClose');
+            wmClose(win.id);
+        });
+
+        row.appendChild(openBtn);
+        row.appendChild(closeBtn);
+        list.appendChild(row);
+    });
+}
+
+function wmToggleMobileTasksSheet(force) {
+    const sheet = byId('mobile-tasks-sheet');
+    const btn = byId('btn-mobile-tasks');
+    if (!sheet) return;
+    const next = force !== undefined ? force : sheet.classList.contains('hidden');
+    sheet.classList.toggle('hidden', !next);
+    if (btn) btn.classList.toggle('is-active', next);
+    if (next) wmRenderMobileTasksSheet();
+}
+
 function wmCycleMobileTask() {
-    const ids = Array.from(wmWindows.keys());
-    if (!ids.length) return;
-    const curIdx = ids.indexOf(wmFocusedId);
-    const nextId = ids[(curIdx + 1) % ids.length];
-    wmRestore(nextId);
+    wmToggleMobileTasksSheet();
 }
 
 function wmBindDragAndResize(win) {

@@ -158,6 +158,10 @@ function osHandleHashRoute() {
 
 function lockWorkstation() {
     osToggleStartMenu(false);
+    if (typeof wmToggleMobileTasksSheet === 'function') wmToggleMobileTasksSheet(false);
+    if (window.location.hash && typeof history.replaceState === 'function') {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
     bootFinished = false;
     const mainUi = byId('main-ui');
     const initScreen = byId('init-screen');
@@ -323,14 +327,27 @@ function bindOsEvents() {
     });
 
     byId('btn-mobile-home')?.addEventListener('click', () => {
+        if (typeof wmToggleMobileTasksSheet === 'function') wmToggleMobileTasksSheet(false);
         wmMinimizeAll();
-        safePlaySound('click');
+        safePlaySound('winMin');
     });
     byId('btn-mobile-tasks')?.addEventListener('click', () => {
-        wmCycleMobileTask();
+        wmToggleMobileTasksSheet();
+        safePlaySound('palette');
+    });
+    byId('btn-mobile-tasks-close')?.addEventListener('click', () => {
+        wmToggleMobileTasksSheet(false);
         safePlaySound('click');
     });
-    byId('btn-mobile-settings')?.addEventListener('click', () => openSettingsApp());
+    byId('btn-mobile-close-all')?.addEventListener('click', () => {
+        wmCloseAll();
+        wmToggleMobileTasksSheet(false);
+        safePlaySound('winClose');
+    });
+    byId('btn-mobile-settings')?.addEventListener('click', () => {
+        if (typeof wmToggleMobileTasksSheet === 'function') wmToggleMobileTasksSheet(false);
+        openSettingsApp();
+    });
 
     byId('btn-logout')?.addEventListener('click', async () => {
         osToggleStartMenu(false);

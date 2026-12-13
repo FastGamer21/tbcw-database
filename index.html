@@ -10,8 +10,8 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="css/tokens.css?v=55">
-    <link rel="stylesheet" href="css/os.css?v=55">
+    <link rel="stylesheet" href="css/tokens.css?v=58">
+    <link rel="stylesheet" href="css/os.css?v=58">
 </head>
 
 <body>
@@ -173,6 +173,18 @@
             </div>
         </footer>
 
+        <!-- MOBILE TASKS SWITCHER SHEET -->
+        <div id="mobile-tasks-sheet" class="mobile-tasks-sheet hidden" role="dialog" aria-label="Open windows">
+            <div class="mobile-tasks-head">
+                <span class="mono">OPEN WINDOWS</span>
+                <div style="display:flex;gap:6px;">
+                    <button id="btn-mobile-close-all" type="button" class="btn btn-ghost">Close all</button>
+                    <button id="btn-mobile-tasks-close" type="button" class="btn btn-ghost">Done</button>
+                </div>
+            </div>
+            <div id="mobile-tasks-list" class="mobile-tasks-list"></div>
+        </div>
+
         <!-- MOBILE PDA DOCK -->
         <nav id="mobile-dock" aria-label="Mobile navigation">
             <button id="btn-mobile-home" type="button" class="mobile-dock-btn">Home</button>
@@ -271,15 +283,15 @@
     <script src="js/lore.js?v=45"></script>
     <script src="js/audio.js?v=56"></script>
     <!-- TBCW OS Core & Applications -->
-    <script src="js/wm.js?v=55"></script>
+    <script src="js/wm.js?v=58"></script>
     <script src="js/editor.js?v=55"></script>
     <script src="js/dossiers.js?v=55"></script>
     <script src="js/archives.js?v=55"></script>
-    <script src="js/map.js?v=55"></script>
-    <script src="js/hr-app.js?v=55"></script>
+    <script src="js/map.js?v=57"></script>
+    <script src="js/hr-app.js?v=58"></script>
     <script src="js/admin-app.js?v=55"></script>
     <script src="js/os-apps.js?v=55"></script>
-    <script src="js/main.js?v=55"></script>
+    <script src="js/main.js?v=58"></script>
 </body>
 
 </html>

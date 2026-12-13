@@ -1,5 +1,19 @@
 // --- TBCW OS: HR TERMINAL WITH VISUAL ARCHIVAL EDITOR (WYSIWYG) ---
 
+const HR_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const HR_MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+
+function hrCheckFileSize(file, maxBytes, label, msgEl) {
+    if (!file || file.size <= maxBytes) return true;
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    safePlaySound('error');
+    if (msgEl) {
+        msgEl.style.color = 'var(--danger)';
+        msgEl.innerText = `${label} too large (max ${mb} MB).`;
+    }
+    return false;
+}
+
 function hrSplitCsv(raw) {
     return String(raw || '')
         .split(',')
@@ -150,7 +164,7 @@ async function mountHrWindow() {
                             </div>
                             <div>
                                 <label for="hr-d-age" class="os-label">Age</label>
-                                <input id="hr-d-age" type="number" min="0" max="999" class="os-input" value="${escapeHtml(existing ? (existing.age || 0) : 25)}">
+                                <input id="hr-d-age" type="text" maxlength="16" class="os-input" placeholder="25 or ???" value="${escapeHtml(existing && existing.age !== undefined && existing.age !== null && existing.age !== '' ? existing.age : '25')}">
                             </div>
                             <div>
                                 <label for="hr-d-tags" class="os-label">Tags (comma separated)</label>
@@ -179,6 +193,7 @@ async function mountHrWindow() {
 
                         <div id="hr-d-msg" class="mono" style="font-size:11px;min-height:16px;color:var(--accent);"></div>
                         <div style="display:flex;justify-content:flex-end;gap:8px;">
+                            <button type="button" class="btn" id="hr-d-preview">Preview</button>
                             <button type="submit" class="btn btn-accent" id="hr-d-submit">
                                 ${role === 'admin' ? 'Publish dossier' : 'Submit for review'}
                             </button>
@@ -220,6 +235,7 @@ async function mountHrWindow() {
                             placeholder: 'Write report directly on the archival sheet...',
                             onChange: val => { reportsState[idx].content = val; },
                             onAttachImage: async file => {
+                                if (!hrCheckFileSize(file, HR_MAX_IMAGE_BYTES, 'Image', msgEl)) return null;
                                 msgEl.style.color = 'var(--ink-secondary)';
                                 msgEl.innerText = 'Compressing image...';
                                 const comp = await hrCompressImageFile(file, 1280, 0.85);
@@ -230,6 +246,7 @@ async function mountHrWindow() {
                                 return comp;
                             },
                             onAttachAudio: async file => {
+                                if (!hrCheckFileSize(file, HR_MAX_AUDIO_BYTES, 'Audio', msgEl)) return null;
                                 const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
                                 const item = { blob: file, name: cleanName, previewUrl: URL.createObjectURL(file) };
                                 attachedAudio.push(item);
@@ -253,6 +270,10 @@ async function mountHrWindow() {
                 slot.querySelector('#hr-d-photo')?.addEventListener('change', async e => {
                     const f = e.target.files?.[0];
                     if (!f) return;
+                    if (!hrCheckFileSize(f, HR_MAX_IMAGE_BYTES, 'Portrait', msgEl)) {
+                        e.target.value = '';
+                        return;
+                    }
                     msgEl.style.color = 'var(--ink-secondary)';
                     msgEl.innerText = 'Compressing portrait...';
                     const comp = await hrCompressImageFile(f, 520, 0.85);
@@ -261,6 +282,56 @@ async function mountHrWindow() {
                     safePlaySound('pickItem');
                     msgEl.style.color = 'var(--success)';
                     msgEl.innerText = `Portrait ready: ${comp.name} (${Math.round(comp.blob.size / 1024)} KB)`;
+                });
+
+                slot.querySelector('#hr-d-preview')?.addEventListener('click', () => {
+                    editorInstances.forEach((ed, idx) => {
+                        if (ed && reportsState[idx]) reportsState[idx].content = ed.getValue();
+                    });
+                    const code = slot.querySelector('#hr-d-code').value.trim().toUpperCase() || 'TBCW-XXX';
+                    const name = slot.querySelector('#hr-d-name').value.trim() || 'UNNAMED OPERATIVE';
+                    const aff = slot.querySelector('#hr-d-aff').value.trim() || 'The Backstreets Commonwealth';
+                    const grade = slot.querySelector('#hr-d-grade').value.trim() || 'Unassigned';
+                    const status = slot.querySelector('#hr-d-status').value || 'Active';
+                    const district = slot.querySelector('#hr-d-district').value || 'Unknown';
+                    const age = slot.querySelector('#hr-d-age').value || '-';
+                    const repHtml = reportsState.map((r, i) => `
+                        <div class="kraft-report-block">
+                            <div class="kraft-report-head">
+                                <span>${String(i + 1).padStart(2, '0')}. ${escapeHtml(r.title || 'Report')}</span>
+                                <span>${escapeHtml(r.date || 'PREVIEW')}</span>
+                            </div>
+                            <div class="kraft-body">${renderParsedText(r.content || '')}</div>
+                        </div>
+                    `).join('');
+                    wmOpen({
+                        id: 'hr-preview',
+                        code: 'PRV',
+                        title: `Preview: ${name}`,
+                        width: 720,
+                        height: 540,
+                        flush: true,
+                        contentHtml: `
+                            <div class="kraft-stage">
+                                <article class="kraft-sheet">
+                                    <div class="kraft-doc-top">
+                                        <span>FORM ${escapeHtml(code)}: INDIVIDUAL DOSSIER</span>
+                                        <span>PREVIEW DRAFT</span>
+                                    </div>
+                                    <h1 class="kraft-title">${escapeHtml(name)}</h1>
+                                    <p class="kraft-subtitle">Personnel Registry Record - Age ${escapeHtml(String(age))}</p>
+                                    <div class="kraft-grid">
+                                        <div class="kraft-cell"><div class="kraft-cell-lbl">01. Affiliation</div><div class="kraft-cell-val">${escapeHtml(aff)}</div></div>
+                                        <div class="kraft-cell"><div class="kraft-cell-lbl">02. Grade</div><div class="kraft-cell-val">${escapeHtml(grade)}</div></div>
+                                        <div class="kraft-cell"><div class="kraft-cell-lbl">03. Status</div><div class="kraft-cell-val">${escapeHtml(status)}</div></div>
+                                        <div class="kraft-cell"><div class="kraft-cell-lbl">04. District</div><div class="kraft-cell-val">${escapeHtml(district)}</div></div>
+                                    </div>
+                                    ${repHtml}
+                                </article>
+                            </div>
+                        `,
+                        onMount: b => { if (typeof initCustomAudioPlayers === 'function') initCustomAudioPlayers(b); }
+                    });
                 });
 
                 slot.querySelector('#hr-dossier-form')?.addEventListener('submit', async e => {
@@ -282,7 +353,7 @@ async function mountHrWindow() {
                         grade: slot.querySelector('#hr-d-grade').value.trim(),
                         status: slot.querySelector('#hr-d-status').value,
                         district: slot.querySelector('#hr-d-district').value,
-                        age: Number(slot.querySelector('#hr-d-age').value) || 0,
+                        age: slot.querySelector('#hr-d-age').value.trim(),
                         tags: hrSplitCsv(slot.querySelector('#hr-d-tags').value),
                         last_update: formatMoscowDateTime(),
                         photo: existing ? (existing.photo_url || '') : '',
@@ -400,6 +471,7 @@ async function mountHrWindow() {
 
                         <div id="hr-l-msg" class="mono" style="font-size:11px;min-height:16px;color:var(--accent);"></div>
                         <div style="display:flex;justify-content:flex-end;gap:8px;">
+                            <button type="button" class="btn" id="hr-l-preview">Preview</button>
                             <button type="submit" class="btn btn-accent" id="hr-l-submit">
                                 ${role === 'admin' ? 'Publish document' : 'Submit for review'}
                             </button>
@@ -415,15 +487,18 @@ async function mountHrWindow() {
                     placeholder: 'Write archival document directly on the sheet...',
                     onChange: val => { loreContentValue = val; },
                     onAttachImage: async file => {
+                        if (!hrCheckFileSize(file, HR_MAX_IMAGE_BYTES, 'Image', msgEl)) return null;
                         msgEl.style.color = 'var(--ink-secondary)';
                         msgEl.innerText = 'Compressing image...';
                         const comp = await hrCompressImageFile(file, 1280, 0.85);
                         attachedImages.push(comp);
+                        safePlaySound('pickItem');
                         msgEl.style.color = 'var(--success)';
                         msgEl.innerText = `Inserted ${comp.name} (${Math.round(comp.blob.size / 1024)} KB). Click image to align or resize.`;
                         return comp;
                     },
                     onAttachAudio: async file => {
+                        if (!hrCheckFileSize(file, HR_MAX_AUDIO_BYTES, 'Audio', msgEl)) return null;
                         const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
                         const item = { blob: file, name: cleanName, previewUrl: URL.createObjectURL(file) };
                         attachedAudio.push(item);
@@ -462,6 +537,38 @@ async function mountHrWindow() {
                     if (submitBtn) submitBtn.innerText = 'Update document';
                     msgEl.style.color = 'var(--ink-secondary)';
                     msgEl.innerText = `Loaded ${found.id} for editing.`;
+                });
+
+                slot.querySelector('#hr-l-preview')?.addEventListener('click', () => {
+                    const finalContent = loreEditor ? loreEditor.getValue() : loreContentValue;
+                    const docId = slot.querySelector('#hr-l-id').value.trim().toUpperCase() || 'ARC-PREVIEW';
+                    const title = slot.querySelector('#hr-l-title').value.trim() || 'UNTITLED DOCUMENT';
+                    const section = slot.querySelector('#hr-l-section').value || 'misc';
+                    const eventDate = slot.querySelector('#hr-l-date').value.trim() || 'PREVIEW';
+                    wmOpen({
+                        id: 'hr-preview',
+                        code: 'PRV',
+                        title: `Preview: ${title}`,
+                        width: 720,
+                        height: 540,
+                        flush: true,
+                        contentHtml: `
+                            <div class="kraft-stage">
+                                <article class="kraft-sheet">
+                                    <div class="kraft-doc-top">
+                                        <span>ARCHIVAL RECORD // ${escapeHtml(docId)}</span>
+                                        <span>${escapeHtml(section.toUpperCase())}</span>
+                                    </div>
+                                    <h1 class="kraft-title">${escapeHtml(title)}</h1>
+                                    <p class="kraft-subtitle">Date: ${escapeHtml(eventDate)} - Draft Preview</p>
+                                    <div class="kraft-report-block">
+                                        <div class="kraft-body">${renderParsedText(finalContent || '')}</div>
+                                    </div>
+                                </article>
+                            </div>
+                        `,
+                        onMount: b => { if (typeof initCustomAudioPlayers === 'function') initCustomAudioPlayers(b); }
+                    });
                 });
 
                 slot.querySelector('#hr-lore-form')?.addEventListener('submit', async e => {

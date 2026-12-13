@@ -91,10 +91,10 @@
 }
 
 [data-accent="crimson"] {
-  --accent: #cf4a4e;
-  --accent-dim: rgba(207, 74, 78, 0.14);
-  --accent-border: rgba(207, 74, 78, 0.52);
-  --accent-ink: #1a0708;
+  --accent: #eb5e63;
+  --accent-dim: rgba(235, 94, 99, 0.16);
+  --accent-border: rgba(235, 94, 99, 0.58);
+  --accent-ink: #1a0607;
 }
 
 [data-accent="green"] {

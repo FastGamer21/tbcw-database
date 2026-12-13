@@ -3,6 +3,8 @@
 function mapNormalizeDistrictQuery(raw) {
     if (!raw || typeof districtDefinitions === 'undefined') return null;
     const str = String(raw).trim().toUpperCase();
+    if (!str) return null;
+    if (str === 'OUTSKIRTS' || str.includes('OUTSKIRT')) return 'OUTSKIRTS';
     // Exact letter match (e.g. "K", "D")
     const byLetter = districtDefinitions.find(d => d.id === str);
     if (byLetter) return byLetter.id;
@@ -19,9 +21,12 @@ function mapNormalizeDistrictQuery(raw) {
 }
 
 function mapGetDistrictData(districtId) {
-    const def = (typeof districtDefinitions !== 'undefined')
-        ? districtDefinitions.find(d => d.id === districtId)
-        : null;
+    const isOutskirts = districtId === 'OUTSKIRTS';
+    const def = isOutskirts
+        ? { id: 'OUTSKIRTS', num: 'EXT', name: 'The Outskirts' }
+        : ((typeof districtDefinitions !== 'undefined')
+            ? districtDefinitions.find(d => d.id === districtId)
+            : null);
     if (!def) return { def: null, operatives: [], docs: [] };
 
     const allDossiers = Array.isArray(dossiers) ? dossiers : [];
@@ -112,7 +117,19 @@ function mountMapWindow(focusDistrictQuery = '') {
                     `;
                 }).join('');
 
-                svgWrap.innerHTML = `<svg class="map-svg" viewBox="0 0 1060 1000" xmlns="http://www.w3.org/2000/svg">${shapes}</svg>`;
+                const outInfo = mapGetDistrictData('OUTSKIRTS');
+                const outTotal = outInfo.operatives.length + outInfo.docs.length;
+                const outSel = selectedId === 'OUTSKIRTS';
+                const outskirtsSvg = `
+                    <g class="map-sector-group" data-sector="OUTSKIRTS">
+                        <rect class="map-poly ${outTotal > 0 ? 'has-data' : ''} ${outSel ? 'is-selected' : ''}"
+                              x="16" y="16" width="1028" height="968" rx="10"
+                              fill="transparent" stroke-dasharray="8 6"></rect>
+                        <text class="map-sector-num" x="42" y="40" text-anchor="start" style="fill:${outSel ? 'var(--accent)' : 'var(--ink-muted)'};">OUTSKIRTS${outTotal > 0 ? ` (${outTotal})` : ''}</text>
+                    </g>
+                `;
+
+                svgWrap.innerHTML = `<svg class="map-svg" viewBox="0 0 1060 1000" xmlns="http://www.w3.org/2000/svg">${outskirtsSvg}${shapes}</svg>`;
 
                 svgWrap.querySelectorAll('.map-sector-group').forEach(g => {
                     g.addEventListener('click', () => {
@@ -158,10 +175,17 @@ function mountMapWindow(focusDistrictQuery = '') {
                         `).join('')
                         : '<div style="font-size:12px;color:var(--ink-muted);">No archival records linked to this district.</div>');
 
+                const headerTitle = def.id === 'OUTSKIRTS'
+                    ? 'Outskirts Border (Perimeter)'
+                    : `District ${def.num} (${def.id}-Corp)`;
+                const headerCode = def.id === 'OUTSKIRTS'
+                    ? 'PERIMETER ZONE · OUTSKIRTS'
+                    : `SECTOR ${def.id} · DISTRICT ${def.num}`;
+
                 inspector.innerHTML = `
                     <div class="map-insp-head">
-                        <div class="mono" style="font-size:11px;color:var(--accent);">SECTOR ${def.id} · DISTRICT ${def.num}</div>
-                        <h3 style="margin:4px 0 6px;font-size:18px;font-weight:700;">District ${def.num} (${def.id}-Corp)</h3>
+                        <div class="mono" style="font-size:11px;color:var(--accent);">${headerCode}</div>
+                        <h3 style="margin:4px 0 6px;font-size:18px;font-weight:700;">${headerTitle}</h3>
                         <span class="dos-tag" style="${isBranch ? 'border-color:var(--accent);color:var(--accent);' : ''}">
                             ${isBranch ? 'Active Commonwealth branch' : 'Monitored territory'}
                         </span>
